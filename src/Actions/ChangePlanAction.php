@@ -60,32 +60,23 @@ final class ChangePlanAction
      */
     private function syncUsageLimits(Model $billable, Plan $newPlan): void
     {
-        foreach (array_keys($newPlan->limits ?? []) as $feature) {
-            Usage::query()->firstOrCreate(
-                [
-                    'billable_type' => $billable->getMorphClass(),
-                    'billable_id' => $billable->getKey(),
-                    'feature' => $feature,
-                ],
-                [
-                    'used' => 0,
-                    'limit' => $newPlan->usageLimit($feature),
-                    'reset_at' => now(),
-                ]
-            );
-        }
+        $counters = Usage::query()->forBillable($billable)->get();
 
-        foreach (Usage::query()->forBillable($billable)->get() as $usage) {
-            $usage->update(['limit' => $this->limitUnder($newPlan, $usage->feature)]);
+        foreach ($counters as $usage) {
+            $usage->update(['limit' => $newPlan->usageLimit($usage->feature)]);
 
             $this->quotaManager->clearCache($billable, $usage->feature);
         }
-    }
 
-    private function limitUnder(Plan $plan, string $feature): int
-    {
-        $granted = $plan->hasFeature($feature) || array_key_exists($feature, $plan->limits ?? []);
+        $missing = array_diff(array_keys($newPlan->limits ?? []), $counters->pluck('feature')->all());
 
-        return $granted ? $plan->usageLimit($feature) : 0;
+        foreach ($missing as $feature) {
+            Usage::query()->create([
+                ...Usage::counterKey($billable, $feature),
+                ...Usage::freshCounter($newPlan->usageLimit($feature)),
+            ]);
+
+            $this->quotaManager->clearCache($billable, $feature);
+        }
     }
 }

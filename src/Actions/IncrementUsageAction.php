@@ -130,13 +130,6 @@ final class IncrementUsageAction
      */
     private function defaultAttributes(Model $billable, string $feature, int $limit): array
     {
-        return [
-            'billable_type' => $billable->getMorphClass(),
-            'billable_id' => $billable->getKey(),
-            'feature' => $feature,
-            'used' => 0,
-            'limit' => $limit,
-            'reset_at' => now(),
-        ];
+        return [...Usage::counterKey($billable, $feature), ...Usage::freshCounter($limit)];
     }
 }

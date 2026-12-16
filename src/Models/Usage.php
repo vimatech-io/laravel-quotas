@@ -58,6 +58,32 @@ class Usage extends Model
         return $this->morphTo('billable');
     }
 
+    /**
+     * @internal
+     *
+     * @return array{billable_type: string, billable_id: mixed, feature: string}
+     */
+    public static function counterKey(Model $billable, string $feature): array
+    {
+        return [
+            'billable_type' => $billable->getMorphClass(),
+            'billable_id' => $billable->getKey(),
+            'feature' => $feature,
+        ];
+    }
+
+    /**
+     * The state of a counter opened in the current period.
+     *
+     * @internal
+     *
+     * @return array{used: int, limit: int, reset_at: Carbon}
+     */
+    public static function freshCounter(int $limit): array
+    {
+        return ['used' => 0, 'limit' => $limit, 'reset_at' => now()];
+    }
+
     public function isUnlimited(): bool
     {
         return $this->limit === self::UNLIMITED;

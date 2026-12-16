@@ -475,3 +475,17 @@ it('refuses to resume a cancelled trial once the trial is over', function () {
     app(QuotaManager::class)->flush();
     expect($user->isSubscribed())->toBeFalse();
 });
+
+it('gives no allowance on the usage row to a feature only present in limits', function () {
+    // A key in limits alone grants nothing, so its counter must not
+    // advertise a ceiling that incrementUsage() then refuses.
+    Plan::query()->create(['name' => 'Lite', 'slug' => 'lite', 'features' => ['b'], 'limits' => []]);
+    Plan::query()->create(['name' => 'Odd', 'slug' => 'odd', 'features' => ['b'], 'limits' => ['x' => 5]]);
+    $user = regressionUser();
+    $user->subscribe('lite');
+
+    $user->swapPlan('odd');
+
+    expect(Usage::query()->forBillable($user)->forFeature('x')->first()?->limit)->toBe(0)
+        ->and(fn () => $user->incrementUsage('x'))->toThrow(UsageLimitExceededException::class);
+});

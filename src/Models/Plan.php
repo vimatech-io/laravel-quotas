@@ -81,20 +81,22 @@ class Plan extends Model
     }
 
     /**
-     * The ceiling a usage counter of this feature takes: its limit, or
-     * Usage::UNLIMITED when the plan names none.
+     * The ceiling a usage counter of this feature takes under this plan: 0
+     * for a feature it does not grant, Usage::UNLIMITED for one it grants
+     * without a limit.
      */
     public function usageLimit(string $feature): int
     {
+        if (! $this->hasFeature($feature)) {
+            return 0;
+        }
+
         return $this->getLimit($feature) ?? Usage::UNLIMITED;
     }
 
-    /**
-     * Whether the plan grants the feature without a ceiling.
-     */
     public function isUnlimited(string $feature): bool
     {
-        return $this->hasFeature($feature) && $this->usageLimit($feature) === Usage::UNLIMITED;
+        return $this->usageLimit($feature) === Usage::UNLIMITED;
     }
 
     /**
