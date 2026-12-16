@@ -410,3 +410,18 @@ it('opens a counter created by a swap in the current period', function () {
     expect(Usage::query()->forBillable($user)->forFeature('a')->first()?->reset_at)->not->toBeNull();
     Event::assertNotDispatched(UsageReset::class);
 });
+
+it('enforces the ceiling while the billing period starts in the future', function () {
+    // The bug: a future current_period_start made every counter read as rolled
+    // over, so each increment reset it and the limit was never reached.
+    $this->travelTo('2026-12-01 10:00:00');
+    Plan::query()->create(['name' => 'Pro', 'slug' => 'pro', 'features' => ['a'], 'limits' => ['a' => 3]]);
+    $user = regressionUser();
+    $user->subscribe('pro')->update(['current_period_start' => now()->addDays(3)]);
+    app(QuotaManager::class)->flush();
+
+    $user->incrementUsage('a', 3);
+
+    expect(fn () => $user->incrementUsage('a'))->toThrow(UsageLimitExceededException::class)
+        ->and($user->usageOf('a'))->toBe(3);
+});

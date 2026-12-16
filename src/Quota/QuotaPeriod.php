@@ -139,11 +139,28 @@ final class QuotaPeriod
             return [$start, $this->addIntervals($start, 1)];
         }
 
-        // An anchor in the future belongs to a subscription that has not begun:
-        // the period starts with it rather than winding backwards.
-        $elapsed = $anchor->greaterThan($now) ? 0 : $this->elapsedIntervals($anchor, $now);
+        $elapsed = $anchor->greaterThan($now)
+            ? -$this->intervalsBefore($anchor, $now)
+            : $this->elapsedIntervals($anchor, $now);
 
         return [$this->addIntervals($anchor, $elapsed), $this->addIntervals($anchor, $elapsed + 1)];
+    }
+
+    /**
+     * How many intervals back from a future anchor the period containing now
+     * starts. A period that started at the anchor would lie wholly in the
+     * future, every counter would read as rolled over, and each increment
+     * would reset it.
+     */
+    private function intervalsBefore(CarbonImmutable $anchor, CarbonImmutable $now): int
+    {
+        $count = 1;
+
+        while ($this->addIntervals($anchor, -$count)->greaterThan($now)) {
+            $count++;
+        }
+
+        return $count;
     }
 
     private static function anchoringFor(string $feature): PeriodAnchor
