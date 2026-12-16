@@ -99,7 +99,7 @@ it('survives a counter row created concurrently between the check and the insert
     $raced = false;
 
     DB::connection()->beforeExecuting(function (string $query) use (&$raced): void {
-        if ($raced || ! str_starts_with(strtolower($query), 'insert or ignore')) {
+        if ($raced || ! preg_match('/^insert\b.*\binto\s+[`"]?quota_usages\b/i', $query)) {
             return;
         }
 

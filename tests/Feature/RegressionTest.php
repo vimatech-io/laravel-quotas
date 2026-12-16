@@ -3,6 +3,7 @@
 declare(strict_types=1);
 
 use Carbon\CarbonImmutable;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Event;
 use VimaTech\LaravelQuotas\Actions\CancelSubscriptionAction;
 use VimaTech\LaravelQuotas\Actions\ResumeSubscriptionAction;
@@ -571,4 +572,39 @@ it('gives no allowance on the usage row to a feature only present in limits', fu
 
     expect(Usage::query()->forBillable($user)->forFeature('x')->first()?->limit)->toBe(0)
         ->and(fn () => $user->incrementUsage('x'))->toThrow(UsageLimitExceededException::class);
+});
+
+it('survives a first-use increment creating the counter while a swap creates it too', function () {
+    // The bug: the swap created missing counters with create(), which threw a
+    // unique-key violation when an increment had just created the same row.
+    Plan::query()->create(['name' => 'Open', 'slug' => 'open', 'features' => ['x'], 'limits' => []]);
+    Plan::query()->create(['name' => 'Metered', 'slug' => 'metered', 'features' => ['x'], 'limits' => ['x' => 30]]);
+    $user = regressionUser();
+    $user->subscribe('open');
+
+    $raced = false;
+    DB::connection()->beforeExecuting(function (string $query) use (&$raced, $user): void {
+        if ($raced || ! preg_match('/^insert\b.*\binto\s+[`"]?quota_usages\b/i', $query)) {
+            return;
+        }
+
+        $raced = true;
+        DB::table('quota_usages')->insert([
+            'billable_type' => $user->getMorphClass(),
+            'billable_id' => $user->getKey(),
+            'feature' => 'x',
+            'used' => 1,
+            'limit' => Usage::UNLIMITED,
+            'reset_at' => now(),
+            'created_at' => now(),
+            'updated_at' => now(),
+        ]);
+    });
+
+    $user->swapPlan('metered');
+    $counter = Usage::query()->forBillable($user)->forFeature('x')->sole();
+
+    expect($raced)->toBeTrue()
+        ->and($counter->used)->toBe(1)
+        ->and($counter->limit)->toBe(30);
 });

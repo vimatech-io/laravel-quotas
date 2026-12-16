@@ -53,7 +53,7 @@ final class IncrementUsageAction
 
         $limit = $plan->usageLimit($feature);
 
-        $this->ensureUsageRecordExists($billable, $feature, $limit);
+        Usage::open($billable, $feature, $limit);
 
         $rolledOverFrom = null;
 
@@ -96,33 +96,6 @@ final class IncrementUsageAction
         if ($usage->hasReachedLimit()) {
             event(new UsageLimitReached($billable, $feature, $usage->used, $usage->limit));
         }
-    }
-
-    /**
-     * Create the usage row if it is missing, tolerating a concurrent creation.
-     *
-     * Relies on the unique index over (billable_type, billable_id, feature).
-     * insertOrIgnore compiles to a statement that skips the conflicting row
-     * instead of raising, so it cannot poison an enclosing transaction either.
-     */
-    private function ensureUsageRecordExists(Model $billable, string $feature, int $limit): void
-    {
-        $exists = Usage::query()
-            ->forBillable($billable)
-            ->forFeature($feature)
-            ->exists();
-
-        if ($exists) {
-            return;
-        }
-
-        $now = now();
-
-        Usage::query()->insertOrIgnore([
-            ...$this->defaultAttributes($billable, $feature, $limit),
-            'created_at' => $now,
-            'updated_at' => $now,
-        ]);
     }
 
     /**

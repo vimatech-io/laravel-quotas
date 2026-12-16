@@ -60,23 +60,14 @@ final class ChangePlanAction
      */
     private function syncUsageLimits(Model $billable, Plan $newPlan): void
     {
-        $counters = Usage::query()->forBillable($billable)->get();
+        foreach (array_keys($newPlan->limits ?? []) as $feature) {
+            Usage::open($billable, $feature, $newPlan->usageLimit($feature));
+        }
 
-        foreach ($counters as $usage) {
+        foreach (Usage::query()->forBillable($billable)->get() as $usage) {
             $usage->update(['limit' => $newPlan->usageLimit($usage->feature)]);
 
             $this->quotaManager->clearCache($billable, $usage->feature);
-        }
-
-        $missing = array_diff(array_keys($newPlan->limits ?? []), $counters->pluck('feature')->all());
-
-        foreach ($missing as $feature) {
-            Usage::query()->create([
-                ...Usage::counterKey($billable, $feature),
-                ...Usage::freshCounter($newPlan->usageLimit($feature)),
-            ]);
-
-            $this->quotaManager->clearCache($billable, $feature);
         }
     }
 }
