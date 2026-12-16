@@ -20,10 +20,6 @@ final class ResumeSubscriptionAction
     ) {}
 
     /**
-     * Undo a cancellation whose term has not run out yet. The subscription
-     * comes back as it was cancelled: past due, trialing or active, with its
-     * period unchanged, so resuming never grants access nobody paid for.
-     *
      * @throws SubscriptionNotCancelledException
      * @throws SubscriptionNotResumableException
      * @throws AlreadySubscribedException
@@ -51,12 +47,14 @@ final class ResumeSubscriptionAction
             throw AlreadySubscribedException::forResume($subscription, $current);
         }
 
+        // A past-due cancellation ends at once, so a row still on its grace
+        // period was paid for, or is a trial still running. A trial date or a
+        // past_due_since left behind by 1.x must not take that term away.
         $subscription->update([
-            'status' => match (true) {
-                $subscription->past_due_since !== null => SubscriptionStatus::PastDue,
-                $subscription->trial_ends_at !== null => SubscriptionStatus::Trialing,
-                default => SubscriptionStatus::Active,
-            },
+            'status' => $subscription->trial_ends_at?->isFuture()
+                ? SubscriptionStatus::Trialing
+                : SubscriptionStatus::Active,
+            'past_due_since' => null,
             'cancelled_at' => null,
             'ends_at' => null,
         ]);

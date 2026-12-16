@@ -42,9 +42,9 @@ final class CancelSubscriptionAction
 
     /**
      * Once the status says Cancelled, past_due_since and trial_ends_at are the
-     * only record of what was cancelled, and resuming restores exactly that.
-     * A stale value left by an application that recovered a payment or
-     * converted a trial must not survive into that record.
+     * only record of what was cancelled, and resuming reads trial_ends_at. A
+     * value left by an application that recovered a payment or converted a
+     * trial must not survive into that record.
      *
      * @return array{past_due_since: Carbon|null, trial_ends_at: Carbon|null}
      */
@@ -68,11 +68,17 @@ final class CancelSubscriptionAction
     }
 
     /**
-     * When a cancelled-at-period-end subscription actually stops: the end of
-     * what the customer already holds, a paid period or a running trial.
+     * The end of what the customer already holds: a paid period or a running
+     * trial.
      */
     private function periodEndFor(Subscription $subscription): Carbon
     {
+        // Nothing past now was paid for, whatever term was fixed ahead; and a
+        // past-due row that resumed would grant that unpaid term.
+        if ($subscription->status === SubscriptionStatus::PastDue) {
+            return $subscription->ends_at?->isPast() ? $subscription->ends_at : now();
+        }
+
         // A term already fixed by an earlier cancellation, or by the
         // application, is the authority.
         if ($subscription->ends_at !== null) {
@@ -83,11 +89,6 @@ final class CancelSubscriptionAction
         // the customer's to keep.
         if ($subscription->status === SubscriptionStatus::Trialing && $subscription->trial_ends_at !== null) {
             return $subscription->trial_ends_at;
-        }
-
-        // The period in progress is the one the failed payment was for.
-        if ($subscription->status === SubscriptionStatus::PastDue) {
-            return now();
         }
 
         if ($subscription->current_period_end !== null) {

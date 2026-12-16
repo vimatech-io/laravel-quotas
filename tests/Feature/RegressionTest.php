@@ -448,23 +448,74 @@ it('does not resume a subscription cancelled while past due into access', functi
     expect($user->isSubscribed())->toBeFalse();
 });
 
-it('resumes a past-due subscription with a running term as past due, period unchanged', function () {
+it('ends a past-due subscription at once even when its term was fixed ahead', function () {
     $this->travelTo('2026-12-10 10:00:00');
     Plan::query()->create(['name' => 'Pro', 'slug' => 'pro', 'features' => ['a'], 'limits' => ['a' => 5]]);
     $user = regressionUser();
     $subscription = $user->subscribe('pro');
     $subscription->update(['status' => SubscriptionStatus::PastDue, 'ends_at' => now()->addDays(5)]);
 
-    $this->travelTo('2026-12-12 10:00:00');
-    app(CancelSubscriptionAction::class)->execute($subscription->fresh());
-    app(CancelSubscriptionAction::class)->execute($subscription->fresh());
+    $cancelled = app(CancelSubscriptionAction::class)->execute($subscription->fresh());
 
+    expect($cancelled->ends_at?->toDateTimeString())->toBe('2026-12-10 10:00:00');
+});
+
+it('resumes with the billing period unchanged', function () {
+    $this->travelTo('2026-12-10 10:00:00');
+    Plan::query()->create(['name' => 'Pro', 'slug' => 'pro', 'features' => ['a'], 'limits' => ['a' => 5]]);
+    $user = regressionUser();
+    $user->subscribe('pro');
+    $user->cancelSubscription();
+
+    $this->travelTo('2026-12-20 10:00:00');
     $resumed = $user->resumeSubscription();
 
-    expect($resumed->status)->toBe(SubscriptionStatus::PastDue)
-        ->and($resumed->past_due_since?->toDateTimeString())->toBe('2026-12-10 10:00:00')
-        ->and($resumed->current_period_start?->toDateTimeString())->toBe('2026-12-10 10:00:00')
+    expect($resumed->current_period_start?->toDateTimeString())->toBe('2026-12-10 10:00:00')
         ->and($resumed->current_period_end?->toDateTimeString())->toBe('2027-01-10 10:00:00');
+});
+
+function legacyCancelledRow(User $user, array $attributes): Subscription
+{
+    // As 1.3.x left a row cancelled at period end: the term still runs and the
+    // trial or past-due columns were never cleared.
+    return Subscription::query()->create([
+        'billable_type' => $user->getMorphClass(),
+        'billable_id' => $user->getKey(),
+        'plan_id' => Plan::query()->value('id'),
+        'status' => SubscriptionStatus::Cancelled,
+        'interval' => BillingInterval::Monthly,
+        'current_period_start' => now()->subDays(5),
+        'current_period_end' => now()->addDays(25),
+        'cancelled_at' => now()->subDay(),
+        'ends_at' => now()->addDays(25),
+        ...$attributes,
+    ]);
+}
+
+it('resumes a 1.3.x cancellation carrying a past trial date into its paid term', function () {
+    Plan::query()->create(['name' => 'Pro', 'slug' => 'pro', 'features' => ['a'], 'limits' => ['a' => 5]]);
+    $user = regressionUser();
+    legacyCancelledRow($user, ['trial_ends_at' => now()->subDays(20)]);
+
+    $resumed = $user->resumeSubscription();
+    app(QuotaManager::class)->flush();
+
+    expect($resumed->status)->toBe(SubscriptionStatus::Active)
+        ->and($user->isSubscribed())->toBeTrue();
+});
+
+it('resumes a 1.3.x cancellation carrying a stale past_due_since into its paid term', function () {
+    config()->set('quotas.subscriptions.past_due_grace_days', 3);
+    Plan::query()->create(['name' => 'Pro', 'slug' => 'pro', 'features' => ['a'], 'limits' => ['a' => 5]]);
+    $user = regressionUser();
+    legacyCancelledRow($user, ['past_due_since' => now()->subDays(20)]);
+
+    $resumed = $user->resumeSubscription();
+    app(QuotaManager::class)->flush();
+
+    expect($resumed->status)->toBe(SubscriptionStatus::Active)
+        ->and($resumed->past_due_since)->toBeNull()
+        ->and($user->isSubscribed())->toBeTrue();
 });
 
 it('resumes a paying subscriber whose row still carries a recovered past_due_since', function () {

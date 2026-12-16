@@ -7,6 +7,42 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Upgrading from 1.x
+
+Read these behaviour changes before upgrading; each is detailed under Fixed.
+
+- `resumeSubscription()` now only resumes a cancellation whose `ends_at` is still in the future, and refuses when another subscription of the billable is current. A subscription cancelled immediately, a past-due one and a lifetime one can no longer be resumed.
+- `cancelSubscription()` ends a `PastDue` subscription at once, even when an `ends_at` was set ahead. With default arguments it also ends a `Lifetime` subscription at once, and that cannot be resumed: to keep a lifetime grant, do not cancel it.
+- Cancelling clears `past_due_since` unless the subscription is `PastDue`, and `trial_ends_at` unless it is `Trialing`.
+- `swapPlan()` keeps every usage counter, `Plan::isUnlimited()` and the usage rows follow `features`, a future period anchor ends the current period, and `UsageResetter::sweep()` raises `UsageResetFailedException`.
+
+Rows cancelled under 1.x keep the columns 1.x left on them. Resuming one restores `Trialing` only while its `trial_ends_at` is in the future, otherwise `Active`, and keeps no `past_due_since`. Three kinds of rows deserve a look, against your own billing records. The queries use the default table name; adjust it to `quotas.table_names.subscriptions`.
+
+- Trials cancelled under 1.x kept access until the end of the billing period. To end the ones your records show were never paid at the trial end:
+
+  ```sql
+  UPDATE quota_subscriptions SET ends_at = trial_ends_at
+  WHERE status = 'cancelled' AND trial_ends_at IS NOT NULL
+    AND cancelled_at < trial_ends_at AND ends_at > trial_ends_at
+    AND id IN (/* trials never paid */);
+  ```
+
+  A trial converted to paid before its end matches the same condition, which is why the list must come from your records. For those paid rows, clear the trial instead, so that resuming before the old trial date does not bring them back as `Trialing`:
+
+  ```sql
+  UPDATE quota_subscriptions SET trial_ends_at = NULL
+  WHERE status = 'cancelled' AND id IN (/* paid before the trial ended */);
+  ```
+
+- `past_due_since` on a cancelled row no longer affects access or resuming. Whether to keep or clear it is your application's call, from its billing records.
+- Past-due subscriptions cancelled at period end under 1.x got their access back until `ends_at`. The candidates carry a `past_due_since`; to close the ones your records show as unpaid:
+
+  ```sql
+  UPDATE quota_subscriptions SET ends_at = CURRENT_TIMESTAMP
+  WHERE status = 'cancelled' AND ends_at > CURRENT_TIMESTAMP AND past_due_since IS NOT NULL
+    AND id IN (/* unpaid */);
+  ```
+
 ### Added
 
 - `Plan::usageLimit(string $feature): int`: the ceiling a usage counter of the feature takes under the plan: its limit, `Usage::UNLIMITED` when the plan grants the feature without one, and `0` when the plan does not list the feature in `features`. Every limit the package reads or writes now goes through it.
@@ -22,17 +58,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 
 - Cancelling a trialing local subscription at period end set `ends_at` to the end of the billing period, one month or one year out, so a 7-day trial cancelled on day one kept access for 31 days. It now ends when the trial ends. Resuming a cancelled subscription whose trial is still running now restores it as `Trialing`; it was resumed as `Active`, which never looks at `trial_ends_at`, so the trial never expired. Rows cancelled before this release keep the `ends_at` they were given.
-- Cancelling a `PastDue` local subscription at period end set `ends_at` to the end of the unpaid period, and a `Cancelled` row with a future `ends_at` counts as active: a subscriber whose access had been cut for non-payment got it back by cancelling. A past-due subscription cancelled at period end now ends immediately.
+- **Behaviour change.** Cancelling a `PastDue` local subscription at period end set `ends_at` to the end of the unpaid period, and a `Cancelled` row with a future `ends_at` counts as active: a subscriber whose access had been cut for non-payment got it back by cancelling. A past-due subscription now ends immediately when cancelled, including when the application had set an `ends_at` ahead.
 - **Behaviour change.** `resumeSubscription()` wrote `Active` whatever the subscription was when it was cancelled, cleared `past_due_since` and opened a fresh period once the paid one had lapsed, so cancelling then resuming handed out access nobody paid for: a past-due subscriber got back an active subscription, a trial resumed after its end date never expired, and any subscription resumed after its term ended received a new period. Resuming now undoes a cancellation whose term is still running, and nothing else:
   - it throws `SubscriptionNotResumableException` once `ends_at` has passed. That is at once for an immediate cancellation and for a past-due or lifetime subscription, which could all be resumed before;
   - it throws `AlreadySubscribedException` when another subscription of the billable is current, where it left two active subscriptions;
-  - the subscription comes back in the state it was cancelled from (`PastDue`, `Trialing` or `Active`) and its billing period is never changed.
-  - To record that state, cancelling now keeps `past_due_since` only on a `PastDue` row (recording it from `updated_at` when it was never set) and `trial_ends_at` only on a `Trialing` row, and clears them otherwise: a value left behind after an application recovered a payment or converted a trial early no longer makes a paying subscriber resume as past due or as a trial. Cancelling an already cancelled row leaves them unchanged. Rows cancelled before this release keep the columns they had, and are resumed from them.
-- Cancelling a `Lifetime` local subscription at period end wrote `ends_at = null`. The active scope reads a cancelled row without `ends_at` as over, so access already stopped at once, while the row claimed an open term. `ends_at` is now the moment of cancellation, which matches what the package already did with the row. Access is unchanged.
+  - the subscription comes back `Trialing` while its `trial_ends_at` is in the future and `Active` otherwise, with `past_due_since` cleared and its billing period never changed. A past-due cancellation now ends at once, so it is never resumable.
+  - Cancelling now keeps `past_due_since` only on a `PastDue` row (recording it from `updated_at` when it was never set) and `trial_ends_at` only on a `Trialing` row, and clears them otherwise, so a value left behind after an application recovered a payment or converted a trial early no longer describes the cancelled row. Cancelling an already cancelled row leaves them unchanged. Rows cancelled under 1.x keep the columns they had: see "Upgrading from 1.x".
+- Cancelling a `Lifetime` local subscription at period end wrote `ends_at = null`. The active scope reads a cancelled row without `ends_at` as over, so access already stopped at once, while the row claimed an open term. `ends_at` is now the moment of cancellation, which matches what the package already did with the row. Access is unchanged, and the cancellation is irreversible: `resumeSubscription()` refuses a subscription whose term has ended.
 - **Behaviour change.** `Plan::isUnlimited()` returned `false` for a feature absent from `limits` or with a `null` limit, which the package treats as unlimited everywhere else, so it disagreed with `hasUnlimited()` and `QuotaManager::isUnlimited()`. It now returns `true` for a granted feature without a ceiling, and `false` for a feature the plan does not list in `features`, including one with a `-1` limit. `QuotaManager::isUnlimited()` now delegates to it.
 - A `null` limit in a plan was written as `0` on the usage row by `subscribe()` and `swapPlan()`, so the row reported the allowance spent (`hasReachedLimit()` true, `remaining()` 0) for an unlimited feature. It is now written as `Usage::UNLIMITED`. Existing rows are corrected by the next increment of that feature, which writes the plan's ceiling to the row.
 - **Behaviour change.** `swapPlan()` deleted the usage rows of features the new plan does not meter, and the swap back recreated them at zero, so a quota spent in the current period was refilled by swapping down and back up (6 consumed on a limit of 3). The rows are now kept with their count: a feature the new plan does not grant keeps its `used` with a `limit` of `0`, and a feature granted without a ceiling takes `Usage::UNLIMITED`. Code that read the absence of a usage row as "the plan does not meter this feature" must check the plan instead. A kept counter still rolls over with its period, so `quotas:reset` and reads dispatch `UsageReset` for it, including for a feature the current plan no longer grants; a listener that tells the customer their allowance is back should check `hasFeature()` first.
-- `subscribe()` and `swapPlan()` wrote a key present in a plan's `limits` but not in its `features` onto the usage row with that limit, although the package grants nothing for it and `incrementUsage()` refuses it. The row now holds a limit of `0`.
+- **Behaviour change.** `subscribe()` and `swapPlan()` wrote a key present in a plan's `limits` but not in its `features` onto the usage row with that limit, although the package grants nothing for it and `incrementUsage()` refuses it. The row now holds a limit of `0`.
 - `swapPlan()` racing the first increment of a feature could fail with a raw unique-key violation (seen on MySQL), because the swap and the increment both created the missing usage row. Every usage row is now created through one insert that skips a row created concurrently.
 - A usage row created by `swapPlan()` had no `reset_at`, which reads as a counter from an earlier period: the first read reset it and dispatched a spurious `UsageReset`. The swap now opens the row in the current period.
 - **Behaviour change.** A period anchor in the future (a `current_period_start` set ahead, or a resolver anchor slightly ahead of the application clock) made the current period start at that anchor, so every counter read as belonging to an earlier period: each increment reset it and the ceiling was never enforced (10 increments accepted on a limit of 3). The period containing now now ends at the future anchor and starts one interval before it, so counters roll over when the anchor is reached. `periodEndsAt()` returns the anchor in that case, where it returned one interval after it.

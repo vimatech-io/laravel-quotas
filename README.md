@@ -376,14 +376,22 @@ subscriptions hold no paid period to keep: a trial cancelled at period end
 stops when the trial ends, and a past-due or lifetime subscription stops at
 once.
 
+**Cancelling a lifetime subscription is irreversible**, even with the default
+`cancelSubscription()`: it has no period end to wait for, so it ends at once,
+and an ended subscription cannot be resumed. Only cancel a lifetime grant you
+mean to revoke.
+
 `resumeSubscription()` undoes a cancellation whose term is still running, and
-nothing else. The subscription comes back in the state it was cancelled from
-(active, trialing with its original trial end, or past due with access only
-inside the grace window) and keeps its billing period. It throws
+nothing else. The subscription comes back as a trial while its trial date is
+still ahead, and active otherwise, and keeps its billing period. It throws
 `SubscriptionNotResumableException` once the term has ended, which is at once
 for an immediate, past-due or lifetime cancellation, and
 `AlreadySubscribedException` when another subscription of the billable is
 current.
+
+If your application moves a subscription out of `PastDue` or `Trialing` itself
+(a recovered payment, a trial converted early), the next cancellation clears the
+`past_due_since` and `trial_ends_at` that no longer describe it.
 
 `subscribe()` starts the plan's trial for every new subscription, including
 for a billable that already had one: this package does not track trials
