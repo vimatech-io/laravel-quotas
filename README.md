@@ -344,8 +344,9 @@ if (! $plan->isUnlimited('projects') && $user->projects()->count() >= $plan->usa
 }
 ```
 
-`usageLimit()` returns the plan's limit for the feature, or `Usage::UNLIMITED`
-(`-1`) when the plan names none. `isUnlimited()` is true only for a feature the
+`usageLimit()` returns the plan's limit for the feature, `Usage::UNLIMITED`
+(`-1`) when the plan grants it without naming one, and `0` for a feature not
+listed in `features`. `isUnlimited()` is true only for a feature the
 plan grants with no ceiling. Do not default a missing limit to `0`: a feature
 absent from `limits` is unlimited, not forbidden.
 
