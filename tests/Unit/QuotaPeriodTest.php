@@ -168,9 +168,9 @@ it('starts a calendar week on Monday whatever the locale', function () {
     }
 });
 
-it('places now under an anchor a century ahead without walking every interval', function () {
+it('places now under a far-future anchor without walking every interval', function () {
     $period = new QuotaPeriod(QuotaPeriod::DAILY);
-    $anchor = CarbonImmutable::parse('2126-01-01 10:00:00');
+    $anchor = CarbonImmutable::parse('5026-01-01 10:00:00');
     $now = CarbonImmutable::parse('2026-12-16 12:00:00');
 
     $started = microtime(true);
@@ -179,5 +179,5 @@ it('places now under an anchor a century ahead without walking every interval', 
 
     expect($start->toDateTimeString())->toBe('2026-12-16 10:00:00')
         ->and($period->currentEnd($anchor, $now)->toDateTimeString())->toBe('2026-12-17 10:00:00')
-        ->and($elapsed)->toBeLessThan(0.05);
+        ->and($elapsed)->toBeLessThan(1.0);
 });
