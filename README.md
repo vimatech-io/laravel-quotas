@@ -259,9 +259,9 @@ The command is registered on the scheduler daily. Turn that off with
 
 A counter that cannot be reset (under a Cashier resolver, a billable model
 without Cashier's `Billable` trait, for instance) does not stop the sweep. Every
-other counter is still reset; the command then lists each failure, reports a
-`UsageResetFailedException` to your exception handler and exits with a failure
-code.
+other counter is still reset; the command then lists the first 20 failures,
+counts the rest, reports a `UsageResetFailedException` to your exception
+handler and exits with a failure code.
 
 ```php
 'quotas' => [

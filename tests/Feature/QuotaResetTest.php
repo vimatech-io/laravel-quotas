@@ -3,6 +3,7 @@
 declare(strict_types=1);
 
 use Illuminate\Support\Facades\Event;
+use Illuminate\Support\Facades\Exceptions;
 use VimaTech\LaravelQuotas\DTOs\PlanData;
 use VimaTech\LaravelQuotas\Events\UsageReset;
 use VimaTech\LaravelQuotas\Exceptions\UsageResetFailedException;
@@ -198,12 +199,48 @@ it('keeps sweeping past a counter it cannot reset, then fails loudly', function 
         'reset_at' => $lastMonth,
     ]);
 
+    Exceptions::fake();
+
     $this->artisan('quotas:reset')
         ->expectsOutputToContain("Usage counter #{$broken->id}")
+        ->doesntExpectOutputToContain('$failures')
         ->assertFailed();
+
+    Exceptions::assertReported(UsageResetFailedException::class);
 
     expect($healthy->fresh()->used)->toBe(0)
         ->and($broken->fresh()->used)->toBe(4)
         ->and(fn () => app(UsageResetter::class)->sweep())
         ->toThrow(UsageResetFailedException::class, '1 usage counter(s) could not be reset');
+});
+
+it('keeps a bounded number of sweep failures and counts the rest', function () {
+    config()->set('quotas.subscriptions.resolver', 'cashier-stripe');
+    app()->forgetScopedInstances();
+    $this->travelTo('2026-02-10 09:00:00');
+
+    $kept = UsageResetFailedException::KEPT_FAILURES;
+
+    for ($i = 0; $i < $kept + 5; $i++) {
+        Usage::query()->create([
+            'billable_type' => $this->user->getMorphClass(),
+            'billable_id' => $this->user->getKey(),
+            'feature' => "feature-{$i}",
+            'used' => 1,
+            'limit' => 5,
+            'reset_at' => now()->subMonth(),
+        ]);
+    }
+
+    try {
+        app(UsageResetter::class)->sweep();
+        $this->fail('The sweep did not raise its failures.');
+    } catch (UsageResetFailedException $e) {
+        expect($e->failures)->toHaveCount($kept)
+            ->and($e->failed)->toBe($kept + 5);
+    }
+
+    $this->artisan('quotas:reset')
+        ->expectsOutputToContain('and 5 more')
+        ->assertFailed();
 });

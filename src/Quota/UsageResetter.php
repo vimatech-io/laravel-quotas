@@ -96,12 +96,13 @@ final class UsageResetter
     public function sweep(int $chunkSize = 500): int
     {
         $reset = 0;
+        $failed = 0;
         $failures = [];
 
         Usage::query()
             ->with('billable')
             ->orderBy('id')
-            ->chunkById($chunkSize, function ($usages) use (&$reset, &$failures): void {
+            ->chunkById($chunkSize, function ($usages) use (&$reset, &$failed, &$failures): void {
                 foreach ($usages as $usage) {
                     $billable = $usage->billable;
 
@@ -116,13 +117,17 @@ final class UsageResetter
                             $reset++;
                         }
                     } catch (Throwable $e) {
-                        $failures[$usage->getKey()] = $e;
+                        $failed++;
+
+                        if (count($failures) < UsageResetFailedException::KEPT_FAILURES) {
+                            $failures[$usage->getKey()] = $e;
+                        }
                     }
                 }
             });
 
         if ($failures !== []) {
-            throw UsageResetFailedException::forCounters($failures, $reset);
+            throw UsageResetFailedException::forCounters($failures, $failed, $reset);
         }
 
         return $reset;

@@ -27,6 +27,12 @@ final class ResetQuotasCommand extends Command
                 $this->error("Usage counter #{$usageId}: {$failure->getMessage()}");
             }
 
+            $unlisted = $e->failed - count($e->failures);
+
+            if ($unlisted > 0) {
+                $this->error("... and {$unlisted} more.");
+            }
+
             $this->error($e->getMessage());
 
             return self::FAILURE;
