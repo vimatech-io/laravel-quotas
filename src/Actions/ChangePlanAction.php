@@ -61,7 +61,7 @@ final class ChangePlanAction
     {
         $limits = $newPlan->limits ?? [];
 
-        foreach ($limits as $feature => $limit) {
+        foreach (array_keys($limits) as $feature) {
             // Query the model directly rather than through the HasQuotas trait:
             // any Eloquent model can be billable, the trait is only a
             // convenience API.
@@ -71,7 +71,7 @@ final class ChangePlanAction
                     'billable_id' => $billable->getKey(),
                     'feature' => $feature,
                 ],
-                ['limit' => (int) $limit]
+                ['limit' => $newPlan->usageLimit($feature)]
             );
 
             $this->quotaManager->clearCache($billable, $feature);

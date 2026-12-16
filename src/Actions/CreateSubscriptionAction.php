@@ -92,9 +92,7 @@ final class CreateSubscriptionAction
 
     private function initializeUsageRecords(Model $billable, Plan $plan): void
     {
-        $limits = $plan->limits ?? [];
-
-        foreach ($limits as $feature => $limit) {
+        foreach (array_keys($plan->limits ?? []) as $feature) {
             // Query the model directly rather than through the HasQuotas trait:
             // any Eloquent model can be billable, the trait is only a
             // convenience API.
@@ -106,7 +104,7 @@ final class CreateSubscriptionAction
                 ],
                 [
                     'used' => 0,
-                    'limit' => (int) $limit,
+                    'limit' => $plan->usageLimit($feature),
                     'reset_at' => now(),
                 ]
             );

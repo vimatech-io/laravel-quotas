@@ -154,7 +154,9 @@ app(PlanManager::class)->create(new PlanData(
 
 `gatewayPrices` is the link between Cashier and this package: monthly and yearly
 prices for the same plan grant the same features. A limit of `-1` means
-unlimited; a feature absent from `limits` is unlimited too.
+unlimited; a feature absent from `limits`, or with a `null` limit, is unlimited
+too. Only features listed in `features` are granted: a key in `limits` alone
+grants nothing.
 
 ### 4. Sell the plan through Cashier
 
@@ -307,12 +309,21 @@ standing limits. For those, the plan carries the ceiling and your own tables
 carry the count:
 
 ```php
-$limit = $user->currentPlan()?->getLimit('projects') ?? 0;
+$plan = $user->currentPlan();
 
-if ($limit !== Usage::UNLIMITED && $user->projects()->count() >= $limit) {
+if ($plan === null || ! $plan->hasFeature('projects')) {
+    throw FeatureNotAvailableException::notGranted('projects');
+}
+
+if (! $plan->isUnlimited('projects') && $user->projects()->count() >= $plan->usageLimit('projects')) {
     throw FeatureNotAvailableException::limitReached('projects');
 }
 ```
+
+`usageLimit()` returns the plan's limit for the feature, or `Usage::UNLIMITED`
+(`-1`) when the plan names none. `isUnlimited()` is true only for a feature the
+plan grants with no ceiling. Do not default a missing limit to `0`: a feature
+absent from `limits` is unlimited, not forbidden.
 
 Deletion needs no quota code at all: the count drops, the slot is free.
 

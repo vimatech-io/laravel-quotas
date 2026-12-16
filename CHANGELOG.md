@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- `Plan::usageLimit(string $feature): int`: the plan's limit for a feature, or `Usage::UNLIMITED` when it names none. Every limit the package reads or writes now goes through it.
+
 ### Changed
 
 - `composer.json`: the package `homepage` now points to `https://vimatech.io/open-source/`, and the author entry carries a `homepage` (`https://adelzemzemi.com/`). Packagist metadata only, no code change.
@@ -16,6 +20,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Cancelling a trialing local subscription at period end set `ends_at` to the end of the billing period, one month or one year out, so a 7-day trial cancelled on day one kept access for 31 days. It now ends when the trial ends. Resuming a cancelled subscription whose trial is still running now restores it as `Trialing`; it was resumed as `Active`, which never looks at `trial_ends_at`, so the trial never expired. Rows cancelled before this release keep the `ends_at` they were given.
 - Cancelling a `PastDue` local subscription at period end set `ends_at` to the end of the unpaid period, and a `Cancelled` row with a future `ends_at` counts as active: a subscriber whose access had been cut for non-payment got it back by cancelling. A past-due subscription cancelled at period end now ends immediately.
 - Cancelling a `Lifetime` local subscription at period end wrote `ends_at = null`. The active scope reads a cancelled row without `ends_at` as over, so access already stopped at once, while the row claimed an open term. `ends_at` is now the moment of cancellation, which matches what the package already did with the row. Access is unchanged.
+- **Behaviour change.** `Plan::isUnlimited()` returned `false` for a feature absent from `limits` or with a `null` limit, which the package treats as unlimited everywhere else, so it disagreed with `hasUnlimited()` and `QuotaManager::isUnlimited()`. It now returns `true` for a granted feature without a ceiling, and `false` for a feature the plan does not list in `features`, including one with a `-1` limit. `QuotaManager::isUnlimited()` now delegates to it.
+- A `null` limit in a plan was written as `0` on the usage row by `subscribe()` and `swapPlan()`, so the row reported the allowance spent (`hasReachedLimit()` true, `remaining()` 0) for an unlimited feature. It is now written as `Usage::UNLIMITED`. Existing rows are corrected by the next increment of that feature, which writes the plan's ceiling to the row.
+- The README's standing-limits example defaulted a missing limit to `0`, refusing every project to a plan that grants the feature without a ceiling. It now checks `hasFeature()` and `isUnlimited()` first.
 
 ## [1.3.2] - 2026-10-05
 

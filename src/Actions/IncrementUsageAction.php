@@ -51,8 +51,7 @@ final class IncrementUsageAction
             throw UsageLimitExceededException::forFeature($feature);
         }
 
-        // A feature with no entry in the plan's limits is unlimited.
-        $limit = $plan->getLimit($feature) ?? Usage::UNLIMITED;
+        $limit = $plan->usageLimit($feature);
 
         $this->ensureUsageRecordExists($billable, $feature, $limit);
 

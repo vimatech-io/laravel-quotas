@@ -343,3 +343,31 @@ it('records a lifetime subscription cancelled at period end as ended now', funct
     expect($subscription->ends_at?->toDateTimeString())->toBe('2026-12-01 10:00:00')
         ->and($user->isSubscribed())->toBeFalse();
 });
+
+it('reads a granted feature without a limit as unlimited on the plan too', function () {
+    // The bug: Plan::isUnlimited() only recognised -1, so it said false for a
+    // feature absent from limits while hasUnlimited() said true.
+    $plan = Plan::query()->create(['name' => 'Biz', 'slug' => 'biz', 'features' => ['a', 'b', 'c'], 'limits' => ['b' => null, 'c' => 3]]);
+    $user = regressionUser();
+    $user->subscribe('biz');
+
+    foreach (['a' => true, 'b' => true, 'c' => false, 'not-granted' => false] as $feature => $unlimited) {
+        expect($plan->isUnlimited($feature))->toBe($unlimited, "Plan::isUnlimited({$feature})")
+            ->and($user->hasUnlimited($feature))->toBe($unlimited, "hasUnlimited({$feature})");
+    }
+});
+
+it('stores a null plan limit as unlimited on the usage row', function () {
+    // The bug: (int) null wrote 0, a row that reports its allowance spent.
+    Plan::query()->create(['name' => 'Pro', 'slug' => 'pro', 'features' => ['a'], 'limits' => ['a' => 5]]);
+    Plan::query()->create(['name' => 'Biz', 'slug' => 'biz', 'features' => ['a', 'b'], 'limits' => ['a' => null, 'b' => null]]);
+    $user = regressionUser();
+    $user->subscribe('biz');
+
+    expect(Usage::query()->forBillable($user)->forFeature('b')->first()?->limit)->toBe(Usage::UNLIMITED);
+
+    $user->swapPlan('pro');
+    $user->swapPlan('biz');
+
+    expect(Usage::query()->forBillable($user)->forFeature('a')->first()?->limit)->toBe(Usage::UNLIMITED);
+});
