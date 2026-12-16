@@ -18,6 +18,7 @@ use VimaTech\LaravelQuotas\Exceptions\BillableNotCashierReadyException;
 use VimaTech\LaravelQuotas\Exceptions\LocalSubscriptionsDisabledException;
 use VimaTech\LaravelQuotas\Exceptions\PlanNotFoundException;
 use VimaTech\LaravelQuotas\Exceptions\SubscriptionNotCancelledException;
+use VimaTech\LaravelQuotas\Exceptions\SubscriptionNotResumableException;
 use VimaTech\LaravelQuotas\Exceptions\UsageLimitExceededException;
 use VimaTech\LaravelQuotas\Models\Plan;
 use VimaTech\LaravelQuotas\Models\Subscription;
@@ -105,6 +106,7 @@ final class EntitlementManager
      *
      * @throws LocalSubscriptionsDisabledException
      * @throws SubscriptionNotCancelledException
+     * @throws SubscriptionNotResumableException
      */
     public function resume(Model $billable): Subscription
     {

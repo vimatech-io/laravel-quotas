@@ -368,8 +368,11 @@ The interval is what "cancel at period end" measures against: a yearly
 subscriber who cancels on day one keeps the year they were charged for. Three
 subscriptions hold no paid period to keep: a trial cancelled at period end
 stops when the trial ends, and a past-due or lifetime subscription stops at
-once. `resumeSubscription()` brings a cancelled trial back as a trial, still
-ending on its original date.
+once. `resumeSubscription()` undoes the cancellation and grants nothing more:
+a cancelled trial comes back as a trial ending on its original date, and throws
+`SubscriptionNotResumableException` once that date has passed; a subscription
+cancelled while past due comes back `PastDue`, with access only inside the
+grace window.
 
 `swapPlan()` keeps every usage counter with its count. A feature the new plan
 does not grant keeps its count with a limit of `0`, so swapping down and back up

@@ -8,6 +8,7 @@ use Illuminate\Database\Eloquent\Model;
 use VimaTech\LaravelQuotas\Enums\BillingInterval;
 use VimaTech\LaravelQuotas\Enums\SubscriptionStatus;
 use VimaTech\LaravelQuotas\Exceptions\SubscriptionNotCancelledException;
+use VimaTech\LaravelQuotas\Exceptions\SubscriptionNotResumableException;
 use VimaTech\LaravelQuotas\Managers\QuotaManager;
 use VimaTech\LaravelQuotas\Models\Subscription;
 use VimaTech\LaravelQuotas\Support\LocalSubscriptionGuard;
@@ -18,6 +19,10 @@ final class ResumeSubscriptionAction
         private readonly QuotaManager $quotaManager,
     ) {}
 
+    /**
+     * @throws SubscriptionNotCancelledException
+     * @throws SubscriptionNotResumableException
+     */
     public function execute(Subscription $subscription): Subscription
     {
         LocalSubscriptionGuard::ensureEnabled(__METHOD__);
@@ -26,28 +31,27 @@ final class ResumeSubscriptionAction
             throw SubscriptionNotCancelledException::forSubscription($subscription);
         }
 
-        $start = now();
-        $interval = $subscription->interval ?? BillingInterval::Monthly;
+        // Resuming undoes the cancellation and grants nothing more: an unpaid
+        // subscription stays unpaid and a trial keeps its end date.
+        if ($subscription->past_due_since !== null) {
+            $subscription->update([
+                'status' => SubscriptionStatus::PastDue,
+                'cancelled_at' => null,
+                'ends_at' => null,
+            ]);
+        } elseif ($this->wasCancelledDuringTrial($subscription)) {
+            if (! $subscription->trial_ends_at->isFuture()) {
+                throw SubscriptionNotResumableException::trialEnded($subscription);
+            }
 
-        // Resuming inside the grace period keeps the period already paid for;
-        // resuming after it has lapsed starts a fresh one, so the customer is
-        // not handed a period that ended in the past.
-        $periodEnd = $subscription->current_period_end?->isFuture()
-            ? $subscription->current_period_end
-            : $interval->endFrom($start);
-
-        $subscription->update([
-            'status' => $subscription->trial_ends_at?->isFuture()
-                ? SubscriptionStatus::Trialing
-                : SubscriptionStatus::Active,
-            'cancelled_at' => null,
-            'ends_at' => null,
-            'past_due_since' => null,
-            'current_period_start' => $subscription->current_period_end?->isFuture()
-                ? $subscription->current_period_start
-                : $start,
-            'current_period_end' => $periodEnd,
-        ]);
+            $subscription->update([
+                'status' => SubscriptionStatus::Trialing,
+                'cancelled_at' => null,
+                'ends_at' => null,
+            ]);
+        } else {
+            $this->resumeActive($subscription);
+        }
 
         $billable = $subscription->billable;
 
@@ -56,5 +60,33 @@ final class ResumeSubscriptionAction
         }
 
         return $subscription->fresh();
+    }
+
+    /**
+     * @phpstan-assert-if-true !null $subscription->trial_ends_at
+     */
+    private function wasCancelledDuringTrial(Subscription $subscription): bool
+    {
+        return $subscription->trial_ends_at !== null
+            && $subscription->cancelled_at !== null
+            && $subscription->cancelled_at->lessThan($subscription->trial_ends_at);
+    }
+
+    private function resumeActive(Subscription $subscription): void
+    {
+        $start = now();
+        $interval = $subscription->interval ?? BillingInterval::Monthly;
+        $periodRunning = $subscription->current_period_end?->isFuture() ?? false;
+
+        // Resuming inside the period already paid for keeps it; resuming after
+        // it has lapsed starts a fresh one, so the customer is not handed a
+        // period that ended in the past.
+        $subscription->update([
+            'status' => SubscriptionStatus::Active,
+            'cancelled_at' => null,
+            'ends_at' => null,
+            'current_period_start' => $periodRunning ? $subscription->current_period_start : $start,
+            'current_period_end' => $periodRunning ? $subscription->current_period_end : $interval->endFrom($start),
+        ]);
     }
 }

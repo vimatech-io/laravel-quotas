@@ -26,6 +26,11 @@ final class CancelSubscriptionAction
             'status' => SubscriptionStatus::Cancelled,
             'cancelled_at' => now(),
             'ends_at' => $immediately ? now() : $this->periodEndFor($subscription),
+            // Once the status says Cancelled, this is the only trace that the
+            // subscription was unpaid, and resuming must not erase the debt.
+            'past_due_since' => $subscription->status === SubscriptionStatus::PastDue
+                ? $subscription->past_due_since ?? $subscription->updated_at ?? now()
+                : $subscription->past_due_since,
         ]);
 
         $billable = $subscription->billable;
@@ -73,8 +78,7 @@ final class CancelSubscriptionAction
         $interval = $subscription->interval ?? BillingInterval::Monthly;
         $end = $interval->endFrom($start);
 
-        // A lifetime subscription has no period end to wait for, so it stops
-        // now, which is also what the active scope already made of it.
+        // A lifetime subscription has no period end to wait for.
         return $end === null ? now() : Carbon::instance($end);
     }
 }
