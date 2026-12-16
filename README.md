@@ -409,6 +409,11 @@ first, and that table is empty under Cashier, so they throw
 The last three fire for the `local` resolver only. Under Cashier, listen to
 Cashier's own webhook events.
 
+`UsageReset` fires for every counter that rolls over, including the counter of
+a feature the billable's current plan no longer grants (a counter is kept across
+plan changes). A listener announcing that an allowance is back should check
+`$billable->hasFeature($event->feature)` first.
+
 ## The `Quotas` facade
 
 The same operations are available without a billable model, through the `Quotas`
