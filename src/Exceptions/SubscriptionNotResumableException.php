@@ -8,12 +8,13 @@ use VimaTech\LaravelQuotas\Models\Subscription;
 
 final class SubscriptionNotResumableException extends QuotasException
 {
-    public static function trialEnded(Subscription $subscription): self
+    public static function ended(Subscription $subscription): self
     {
+        $endedAt = $subscription->ends_at?->toDateTimeString() ?? 'its cancellation';
+
         return new self(
-            "Subscription [{$subscription->id}] was cancelled during a trial that ended on "
-            ."{$subscription->trial_ends_at?->toDateTimeString()}. Resuming it would grant access nobody paid for: "
-            .'subscribe the billable again instead.'
+            "Subscription [{$subscription->id}] ended on {$endedAt}. Only a subscription cancelled "
+            .'at period end can be resumed, and only until that period ends.'
         );
     }
 }

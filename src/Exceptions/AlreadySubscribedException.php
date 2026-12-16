@@ -27,4 +27,13 @@ final class AlreadySubscribedException extends QuotasException
             $existing,
         );
     }
+
+    public static function forResume(Subscription $cancelled, Subscription $current): self
+    {
+        return new self(
+            "Subscription [{$cancelled->id}] cannot be resumed: [{$cancelled->billable_type}:{$cancelled->billable_id}] "
+            ."already has an active subscription [{$current->id}].",
+            $current,
+        );
+    }
 }

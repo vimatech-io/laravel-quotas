@@ -26,11 +26,7 @@ final class CancelSubscriptionAction
             'status' => SubscriptionStatus::Cancelled,
             'cancelled_at' => now(),
             'ends_at' => $immediately ? now() : $this->periodEndFor($subscription),
-            // Once the status says Cancelled, this is the only trace that the
-            // subscription was unpaid, and resuming must not erase the debt.
-            'past_due_since' => $subscription->status === SubscriptionStatus::PastDue
-                ? $subscription->past_due_since ?? $subscription->updated_at ?? now()
-                : $subscription->past_due_since,
+            ...$this->cancelledState($subscription),
         ]);
 
         $billable = $subscription->billable;
@@ -42,6 +38,33 @@ final class CancelSubscriptionAction
         event(new SubscriptionCancelled($subscription, $billable));
 
         return $subscription->fresh();
+    }
+
+    /**
+     * Once the status says Cancelled, past_due_since and trial_ends_at are the
+     * only record of what was cancelled, and resuming restores exactly that.
+     * A stale value left by an application that recovered a payment or
+     * converted a trial must not survive into that record.
+     *
+     * @return array{past_due_since: Carbon|null, trial_ends_at: Carbon|null}
+     */
+    private function cancelledState(Subscription $subscription): array
+    {
+        return match ($subscription->status) {
+            SubscriptionStatus::Cancelled => [
+                'past_due_since' => $subscription->past_due_since,
+                'trial_ends_at' => $subscription->trial_ends_at,
+            ],
+            SubscriptionStatus::PastDue => [
+                'past_due_since' => $subscription->past_due_since ?? $subscription->updated_at ?? now(),
+                'trial_ends_at' => null,
+            ],
+            SubscriptionStatus::Trialing => [
+                'past_due_since' => null,
+                'trial_ends_at' => $subscription->trial_ends_at,
+            ],
+            default => ['past_due_since' => null, 'trial_ends_at' => null],
+        };
     }
 
     /**

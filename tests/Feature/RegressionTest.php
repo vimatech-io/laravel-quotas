@@ -5,6 +5,7 @@ declare(strict_types=1);
 use Carbon\CarbonImmutable;
 use Illuminate\Support\Facades\Event;
 use VimaTech\LaravelQuotas\Actions\CancelSubscriptionAction;
+use VimaTech\LaravelQuotas\Actions\ResumeSubscriptionAction;
 use VimaTech\LaravelQuotas\Contracts\QuotaAware;
 use VimaTech\LaravelQuotas\Contracts\SubscriptionResolverInterface;
 use VimaTech\LaravelQuotas\Enums\BillingInterval;
@@ -427,7 +428,7 @@ it('enforces the ceiling while the billing period starts in the future', functio
         ->and($user->usageOf('a'))->toBe(3);
 });
 
-it('resumes a subscription cancelled while past due as still past due', function () {
+it('does not resume a subscription cancelled while past due into access', function () {
     // The bug: resuming wrote Active and cleared past_due_since, so a
     // subscriber cut off for non-payment regained access by cancelling and
     // resuming, without paying.
@@ -438,25 +439,107 @@ it('resumes a subscription cancelled while past due as still past due', function
     $subscription->update(['status' => SubscriptionStatus::PastDue, 'past_due_since' => now()->subDay()]);
     app(CancelSubscriptionAction::class)->execute($subscription->fresh());
 
-    $resumed = $user->resumeSubscription();
-    app(QuotaManager::class)->flush();
+    $this->travelTo('2026-12-10 10:00:01');
 
-    expect($resumed->status)->toBe(SubscriptionStatus::PastDue)
-        ->and($resumed->past_due_since?->toDateTimeString())->toBe('2026-12-09 10:00:00')
-        ->and($user->isSubscribed())->toBeFalse();
+    expect(fn () => $user->resumeSubscription())->toThrow(SubscriptionNotResumableException::class);
+
+    app(QuotaManager::class)->flush();
+    expect($user->isSubscribed())->toBeFalse();
 });
 
-it('keeps a past-due row recognisable after cancelling when it never recorded past_due_since', function () {
+it('resumes a past-due subscription with a running term as past due, period unchanged', function () {
     $this->travelTo('2026-12-10 10:00:00');
     Plan::query()->create(['name' => 'Pro', 'slug' => 'pro', 'features' => ['a'], 'limits' => ['a' => 5]]);
     $user = regressionUser();
     $subscription = $user->subscribe('pro');
-    $subscription->update(['status' => SubscriptionStatus::PastDue]);
+    $subscription->update(['status' => SubscriptionStatus::PastDue, 'ends_at' => now()->addDays(5)]);
 
     $this->travelTo('2026-12-12 10:00:00');
     app(CancelSubscriptionAction::class)->execute($subscription->fresh());
+    app(CancelSubscriptionAction::class)->execute($subscription->fresh());
 
-    expect($user->resumeSubscription()->status)->toBe(SubscriptionStatus::PastDue);
+    $resumed = $user->resumeSubscription();
+
+    expect($resumed->status)->toBe(SubscriptionStatus::PastDue)
+        ->and($resumed->past_due_since?->toDateTimeString())->toBe('2026-12-10 10:00:00')
+        ->and($resumed->current_period_start?->toDateTimeString())->toBe('2026-12-10 10:00:00')
+        ->and($resumed->current_period_end?->toDateTimeString())->toBe('2027-01-10 10:00:00');
+});
+
+it('resumes a paying subscriber whose row still carries a recovered past_due_since', function () {
+    Plan::query()->create(['name' => 'Pro', 'slug' => 'pro', 'features' => ['a'], 'limits' => ['a' => 5]]);
+    $user = regressionUser();
+    $user->subscribe('pro')->update(['status' => SubscriptionStatus::Active, 'past_due_since' => now()->subDays(10)]);
+    $user->cancelSubscription();
+
+    $resumed = $user->resumeSubscription();
+    app(QuotaManager::class)->flush();
+
+    expect($resumed->status)->toBe(SubscriptionStatus::Active)
+        ->and($user->hasFeature('a'))->toBeTrue();
+});
+
+it('resumes a trial converted to paid as paid, inside and after the trial dates', function () {
+    $this->travelTo('2026-12-01 10:00:00');
+    Plan::query()->create(['name' => 'Pro', 'slug' => 'pro', 'features' => ['a'], 'limits' => ['a' => 5], 'trial_days' => 7]);
+    $user = regressionUser();
+    $user->subscribe('pro')->update(['status' => SubscriptionStatus::Active]);
+
+    $this->travelTo('2026-12-02 10:00:00');
+    $user->cancelSubscription();
+    expect($user->resumeSubscription()->status)->toBe(SubscriptionStatus::Active);
+
+    $user->cancelSubscription();
+    $this->travelTo('2026-12-11 10:00:00');
+    expect($user->resumeSubscription()->status)->toBe(SubscriptionStatus::Active);
+
+    $this->travelTo('2026-12-20 10:00:00');
+    app(QuotaManager::class)->flush();
+    expect($user->hasFeature('a'))->toBeTrue();
+});
+
+it('refuses to resume a subscription whose term has run out', function () {
+    // The bug: resuming after the paid period had lapsed opened a fresh
+    // period that nobody paid for.
+    $this->travelTo('2026-12-01 10:00:00');
+    Plan::query()->create(['name' => 'Pro', 'slug' => 'pro', 'features' => ['a'], 'limits' => ['a' => 5]]);
+    $user = regressionUser();
+    $user->subscribe('pro');
+    $user->cancelSubscription();
+
+    $this->travelTo('2027-01-10 10:00:00');
+
+    expect(fn () => $user->resumeSubscription())->toThrow(SubscriptionNotResumableException::class);
+});
+
+it('refuses to resume a subscription cancelled immediately', function () {
+    Plan::query()->create(['name' => 'Pro', 'slug' => 'pro', 'features' => ['a'], 'limits' => ['a' => 5], 'trial_days' => 7]);
+    $user = regressionUser();
+    $user->subscribe('pro');
+    $user->cancelSubscription(immediately: true);
+
+    $this->travel(1)->second();
+
+    expect(fn () => $user->resumeSubscription())->toThrow(SubscriptionNotResumableException::class);
+});
+
+it('refuses to resume a cancelled row while another subscription is current', function () {
+    // The bug: resuming an old row after a new subscribe left two active
+    // subscriptions for one billable.
+    $plan = Plan::query()->create(['name' => 'Pro', 'slug' => 'pro', 'features' => ['a'], 'limits' => ['a' => 5]]);
+    $user = regressionUser();
+    $old = $user->subscribe('pro');
+    $user->cancelSubscription();
+    Subscription::query()->create([
+        'billable_type' => $user->getMorphClass(),
+        'billable_id' => $user->getKey(),
+        'plan_id' => $plan->id,
+        'status' => SubscriptionStatus::Active,
+        'interval' => BillingInterval::Monthly,
+    ]);
+
+    expect(fn () => app(ResumeSubscriptionAction::class)->execute($old->fresh()))
+        ->toThrow(AlreadySubscribedException::class);
 });
 
 it('refuses to resume a cancelled trial once the trial is over', function () {

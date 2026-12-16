@@ -87,6 +87,7 @@ trait HasQuotas
      * @throws LocalSubscriptionsDisabledException
      * @throws SubscriptionNotCancelledException
      * @throws SubscriptionNotResumableException
+     * @throws AlreadySubscribedException
      */
     public function resumeSubscription(): Subscription
     {

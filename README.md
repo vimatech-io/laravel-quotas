@@ -368,11 +368,25 @@ The interval is what "cancel at period end" measures against: a yearly
 subscriber who cancels on day one keeps the year they were charged for. Three
 subscriptions hold no paid period to keep: a trial cancelled at period end
 stops when the trial ends, and a past-due or lifetime subscription stops at
-once. `resumeSubscription()` undoes the cancellation and grants nothing more:
-a cancelled trial comes back as a trial ending on its original date, and throws
-`SubscriptionNotResumableException` once that date has passed; a subscription
-cancelled while past due comes back `PastDue`, with access only inside the
-grace window.
+once.
+
+`resumeSubscription()` undoes a cancellation whose term is still running, and
+nothing else. The subscription comes back in the state it was cancelled from
+(active, trialing with its original trial end, or past due with access only
+inside the grace window) and keeps its billing period. It throws
+`SubscriptionNotResumableException` once the term has ended, which is at once
+for an immediate, past-due or lifetime cancellation, and
+`AlreadySubscribedException` when another subscription of the billable is
+current.
+
+`subscribe()` starts the plan's trial for every new subscription, including
+for a billable that already had one: this package does not track trials
+across subscriptions. If one trial per customer matters, check
+`$user->subscriptions()` before subscribing them again.
+
+If your application moves a subscription out of `PastDue` or `Trialing` itself
+(a recovered payment, a trial converted early), the next cancellation clears the
+`past_due_since` and `trial_ends_at` that no longer describe it.
 
 `swapPlan()` keeps every usage counter with its count. A feature the new plan
 does not grant keeps its count with a limit of `0`, so swapping down and back up

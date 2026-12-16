@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace VimaTech\LaravelQuotas\Contracts;
 
 use VimaTech\LaravelQuotas\Enums\BillingInterval;
+use VimaTech\LaravelQuotas\Exceptions\AlreadySubscribedException;
 use VimaTech\LaravelQuotas\Exceptions\LocalSubscriptionsDisabledException;
 use VimaTech\LaravelQuotas\Exceptions\SubscriptionNotCancelledException;
 use VimaTech\LaravelQuotas\Exceptions\SubscriptionNotResumableException;
@@ -44,6 +45,7 @@ interface ManagesLocalSubscription
      * @throws LocalSubscriptionsDisabledException
      * @throws SubscriptionNotCancelledException
      * @throws SubscriptionNotResumableException
+     * @throws AlreadySubscribedException
      */
     public function resumeSubscription(): Subscription;
 

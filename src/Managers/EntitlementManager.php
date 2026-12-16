@@ -107,6 +107,7 @@ final class EntitlementManager
      * @throws LocalSubscriptionsDisabledException
      * @throws SubscriptionNotCancelledException
      * @throws SubscriptionNotResumableException
+     * @throws AlreadySubscribedException
      */
     public function resume(Model $billable): Subscription
     {

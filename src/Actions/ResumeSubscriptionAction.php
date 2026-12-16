@@ -5,8 +5,8 @@ declare(strict_types=1);
 namespace VimaTech\LaravelQuotas\Actions;
 
 use Illuminate\Database\Eloquent\Model;
-use VimaTech\LaravelQuotas\Enums\BillingInterval;
 use VimaTech\LaravelQuotas\Enums\SubscriptionStatus;
+use VimaTech\LaravelQuotas\Exceptions\AlreadySubscribedException;
 use VimaTech\LaravelQuotas\Exceptions\SubscriptionNotCancelledException;
 use VimaTech\LaravelQuotas\Exceptions\SubscriptionNotResumableException;
 use VimaTech\LaravelQuotas\Managers\QuotaManager;
@@ -20,8 +20,13 @@ final class ResumeSubscriptionAction
     ) {}
 
     /**
+     * Undo a cancellation whose term has not run out yet. The subscription
+     * comes back as it was cancelled: past due, trialing or active, with its
+     * period unchanged, so resuming never grants access nobody paid for.
+     *
      * @throws SubscriptionNotCancelledException
      * @throws SubscriptionNotResumableException
+     * @throws AlreadySubscribedException
      */
     public function execute(Subscription $subscription): Subscription
     {
@@ -31,27 +36,30 @@ final class ResumeSubscriptionAction
             throw SubscriptionNotCancelledException::forSubscription($subscription);
         }
 
-        // Resuming undoes the cancellation and grants nothing more: an unpaid
-        // subscription stays unpaid and a trial keeps its end date.
-        if ($subscription->past_due_since !== null) {
-            $subscription->update([
-                'status' => SubscriptionStatus::PastDue,
-                'cancelled_at' => null,
-                'ends_at' => null,
-            ]);
-        } elseif ($this->wasCancelledDuringTrial($subscription)) {
-            if (! $subscription->trial_ends_at->isFuture()) {
-                throw SubscriptionNotResumableException::trialEnded($subscription);
-            }
-
-            $subscription->update([
-                'status' => SubscriptionStatus::Trialing,
-                'cancelled_at' => null,
-                'ends_at' => null,
-            ]);
-        } else {
-            $this->resumeActive($subscription);
+        if (! $subscription->isOnGracePeriod()) {
+            throw SubscriptionNotResumableException::ended($subscription);
         }
+
+        $current = Subscription::query()
+            ->where('billable_type', $subscription->billable_type)
+            ->where('billable_id', $subscription->billable_id)
+            ->active()
+            ->whereKeyNot($subscription->getKey())
+            ->first();
+
+        if ($current !== null) {
+            throw AlreadySubscribedException::forResume($subscription, $current);
+        }
+
+        $subscription->update([
+            'status' => match (true) {
+                $subscription->past_due_since !== null => SubscriptionStatus::PastDue,
+                $subscription->trial_ends_at !== null => SubscriptionStatus::Trialing,
+                default => SubscriptionStatus::Active,
+            },
+            'cancelled_at' => null,
+            'ends_at' => null,
+        ]);
 
         $billable = $subscription->billable;
 
@@ -60,33 +68,5 @@ final class ResumeSubscriptionAction
         }
 
         return $subscription->fresh();
-    }
-
-    /**
-     * @phpstan-assert-if-true !null $subscription->trial_ends_at
-     */
-    private function wasCancelledDuringTrial(Subscription $subscription): bool
-    {
-        return $subscription->trial_ends_at !== null
-            && $subscription->cancelled_at !== null
-            && $subscription->cancelled_at->lessThan($subscription->trial_ends_at);
-    }
-
-    private function resumeActive(Subscription $subscription): void
-    {
-        $start = now();
-        $interval = $subscription->interval ?? BillingInterval::Monthly;
-        $periodRunning = $subscription->current_period_end?->isFuture() ?? false;
-
-        // Resuming inside the period already paid for keeps it; resuming after
-        // it has lapsed starts a fresh one, so the customer is not handed a
-        // period that ended in the past.
-        $subscription->update([
-            'status' => SubscriptionStatus::Active,
-            'cancelled_at' => null,
-            'ends_at' => null,
-            'current_period_start' => $periodRunning ? $subscription->current_period_start : $start,
-            'current_period_end' => $periodRunning ? $subscription->current_period_end : $interval->endFrom($start),
-        ]);
     }
 }
