@@ -53,61 +53,39 @@ final class ChangePlanAction
     /**
      * Bring the billable's usage rows in line with the plan it is now on.
      *
-     * Both directions matter. Features the new plan grants take its ceilings;
-     * features it does not grant have their rows revoked, so a downgrade stops
-     * advertising an allowance the customer no longer has.
+     * Rows are never deleted: a counter dropped on a downgrade and recreated
+     * at zero on the way back up would refill an allowance already spent in
+     * this period. A feature the new plan does not grant keeps its count and
+     * advertises no allowance.
      */
     private function syncUsageLimits(Model $billable, Plan $newPlan): void
     {
-        $limits = $newPlan->limits ?? [];
-
-        foreach (array_keys($limits) as $feature) {
-            // Query the model directly rather than through the HasQuotas trait:
-            // any Eloquent model can be billable, the trait is only a
-            // convenience API.
-            Usage::query()->updateOrCreate(
+        foreach (array_keys($newPlan->limits ?? []) as $feature) {
+            Usage::query()->firstOrCreate(
                 [
                     'billable_type' => $billable->getMorphClass(),
                     'billable_id' => $billable->getKey(),
                     'feature' => $feature,
                 ],
-                ['limit' => $newPlan->usageLimit($feature)]
+                [
+                    'used' => 0,
+                    'limit' => $newPlan->usageLimit($feature),
+                    'reset_at' => now(),
+                ]
             );
-
-            $this->quotaManager->clearCache($billable, $feature);
         }
 
-        $this->revokeDroppedFeatures($billable, array_keys($limits));
+        foreach (Usage::query()->forBillable($billable)->get() as $usage) {
+            $usage->update(['limit' => $this->limitUnder($newPlan, $usage->feature)]);
+
+            $this->quotaManager->clearCache($billable, $usage->feature);
+        }
     }
 
-    /**
-     * Drop the usage rows for features the new plan does not meter.
-     *
-     * The counters are deleted rather than zeroed: the row exists to hold an
-     * allowance, and there is no allowance any more. A later upgrade recreates
-     * it from the plan, which is the only source of truth for a ceiling
-     * anyway.
-     *
-     * @param  array<int, string>  $keptFeatures
-     */
-    private function revokeDroppedFeatures(Model $billable, array $keptFeatures): void
+    private function limitUnder(Plan $plan, string $feature): int
     {
-        $dropped = Usage::query()
-            ->forBillable($billable)
-            ->when($keptFeatures !== [], fn ($query) => $query->whereNotIn('feature', $keptFeatures))
-            ->pluck('feature');
+        $granted = $plan->hasFeature($feature) || array_key_exists($feature, $plan->limits ?? []);
 
-        if ($dropped->isEmpty()) {
-            return;
-        }
-
-        Usage::query()
-            ->forBillable($billable)
-            ->whereIn('feature', $dropped)
-            ->delete();
-
-        foreach ($dropped as $feature) {
-            $this->quotaManager->clearCache($billable, $feature);
-        }
+        return $granted ? $plan->usageLimit($feature) : 0;
     }
 }

@@ -3,14 +3,17 @@
 declare(strict_types=1);
 
 use Carbon\CarbonImmutable;
+use Illuminate\Support\Facades\Event;
 use VimaTech\LaravelQuotas\Actions\CancelSubscriptionAction;
 use VimaTech\LaravelQuotas\Contracts\QuotaAware;
 use VimaTech\LaravelQuotas\Contracts\SubscriptionResolverInterface;
 use VimaTech\LaravelQuotas\Enums\BillingInterval;
 use VimaTech\LaravelQuotas\Enums\SubscriptionStatus;
+use VimaTech\LaravelQuotas\Events\UsageReset;
 use VimaTech\LaravelQuotas\Exceptions\AlreadySubscribedException;
 use VimaTech\LaravelQuotas\Exceptions\PlanNotFoundException;
 use VimaTech\LaravelQuotas\Exceptions\SubscriptionNotCancelledException;
+use VimaTech\LaravelQuotas\Exceptions\UsageLimitExceededException;
 use VimaTech\LaravelQuotas\Facades\Quotas;
 use VimaTech\LaravelQuotas\Managers\QuotaManager;
 use VimaTech\LaravelQuotas\Models\Plan;
@@ -146,7 +149,7 @@ it('forgets the memoised plan when swapping to a plan with no limits', function 
     expect($quotas->currentPlan($user)?->slug)->toBe('free');
 });
 
-it('revokes the counters of features a downgrade drops', function () {
+it('revokes the allowance of features a downgrade drops', function () {
     // The bug: only the new plan's limits were walked, so a feature that
     // disappeared kept its old ceiling in the usage table indefinitely.
     Plan::query()->create(['name' => 'Pro', 'slug' => 'pro', 'features' => ['a', 'b'], 'limits' => ['a' => 100, 'b' => 100]]);
@@ -154,9 +157,13 @@ it('revokes the counters of features a downgrade drops', function () {
 
     $user = regressionUser();
     $user->subscribe('pro');
+    $user->incrementUsage('b', 7);
     $user->swapPlan('free');
 
-    expect(Usage::query()->forBillable($user)->forFeature('b')->exists())->toBeFalse()
+    $dropped = Usage::query()->forBillable($user)->forFeature('b')->first();
+
+    expect($dropped?->limit)->toBe(0)
+        ->and($dropped?->used)->toBe(7)
         ->and(Usage::query()->forBillable($user)->forFeature('a')->first()?->limit)->toBe(5);
 });
 
@@ -370,4 +377,36 @@ it('stores a null plan limit as unlimited on the usage row', function () {
     $user->swapPlan('biz');
 
     expect(Usage::query()->forBillable($user)->forFeature('a')->first()?->limit)->toBe(Usage::UNLIMITED);
+});
+
+it('keeps the usage of the period across a swap down and back', function () {
+    // The bug: the downgrade deleted the counter and the upgrade recreated it
+    // at zero, so 3 of 3 became 0 of 3 inside the same period.
+    Plan::query()->create(['name' => 'Pro', 'slug' => 'pro', 'features' => ['a', 'b'], 'limits' => ['a' => 3]]);
+    Plan::query()->create(['name' => 'Lite', 'slug' => 'lite', 'features' => ['b'], 'limits' => []]);
+    $user = regressionUser();
+    $user->subscribe('pro');
+    $user->incrementUsage('a', 3);
+
+    $user->swapPlan('lite');
+    $user->swapPlan('pro');
+
+    expect($user->usageOf('a'))->toBe(3)
+        ->and(fn () => $user->incrementUsage('a'))->toThrow(UsageLimitExceededException::class);
+});
+
+it('opens a counter created by a swap in the current period', function () {
+    // The bug: the swap created the row without reset_at, which reads as a
+    // counter from an earlier period, so the first read fired UsageReset.
+    Event::fake([UsageReset::class]);
+    Plan::query()->create(['name' => 'Lite', 'slug' => 'lite', 'features' => ['b'], 'limits' => []]);
+    Plan::query()->create(['name' => 'Pro', 'slug' => 'pro', 'features' => ['a', 'b'], 'limits' => ['a' => 3]]);
+    $user = regressionUser();
+    $user->subscribe('lite');
+
+    $user->swapPlan('pro');
+    $user->usageOf('a');
+
+    expect(Usage::query()->forBillable($user)->forFeature('a')->first()?->reset_at)->not->toBeNull();
+    Event::assertNotDispatched(UsageReset::class);
 });
