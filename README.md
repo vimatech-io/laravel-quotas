@@ -365,7 +365,15 @@ $user->currentSubscription();             // Subscription|null
 ```
 
 The interval is what "cancel at period end" measures against: a yearly
-subscriber who cancels on day one keeps the year they were charged for.
+subscriber who cancels on day one keeps the year they were charged for. Three
+subscriptions hold no paid period to keep: a trial cancelled at period end
+stops when the trial ends, and a past-due or lifetime subscription stops at
+once. `resumeSubscription()` brings a cancelled trial back as a trial, still
+ending on its original date.
+
+`swapPlan()` keeps every usage counter with its count. A feature the new plan
+does not grant keeps its count with a limit of `0`, so swapping down and back up
+within a period does not hand the allowance back.
 
 Two refusals are deliberate. `subscribe()` throws
 `AlreadySubscribedException` when an active subscription already exists: two
