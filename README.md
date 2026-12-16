@@ -412,7 +412,16 @@ of them for one billable is not a state this package can reason about, and a
 double-clicked form is enough to produce it. Concurrent calls are serialised by
 locking the billable's row, which needs the billable model and the
 subscriptions table on the same database connection; on separate connections
-the check still runs, but two simultaneous requests can both pass it. And both `subscribe()` and
+the check still runs, but two simultaneous requests can both pass it.
+
+That lock is a `SELECT ... FOR UPDATE` on the billable's row (your `users` row,
+say), held until the transaction commits; when you call `subscribe()` inside
+your own transaction, that is the end of yours. `swapPlan()`, `resumeSubscription()`
+and the first `incrementUsage()` of a feature that has no counter yet take the
+same lock. Any other transaction that holds or updates that row makes them
+wait, and they make it wait: keep transactions that write the billable short.
+
+And both `subscribe()` and
 `swapPlan()` throw `PlanNotFoundException` for a deactivated plan: a plan you
 have taken off the catalogue must not stay purchasable by slug. Plans already
 subscribed to keep resolving after they are retired, so nobody loses what they

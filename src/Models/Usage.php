@@ -11,6 +11,7 @@ use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\MorphTo;
 use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Support\Carbon;
+use VimaTech\LaravelQuotas\Support\BillableLock;
 
 /**
  * @property int $id
@@ -95,13 +96,21 @@ class Usage extends Model
     {
         $key = static::counterKey($billable, $feature);
 
-        try {
-            return static::query()->firstOrCreate($key, static::freshCounter($limit));
-        } catch (UniqueConstraintViolationException) {
-            // Created concurrently, after this transaction's first read: under
-            // REPEATABLE READ only a locking read sees the committed row.
-            return static::query()->where($key)->lockForUpdate()->firstOrFail();
-        }
+        return static::query()->where($key)->first()
+            ?? static::query()->getConnection()->transaction(function () use ($billable, $key, $limit): self {
+                // Without it, writers that lost the insert inside their own
+                // transaction each hold a shared lock on the new row and
+                // deadlock when they lock it for update.
+                BillableLock::acquire($billable);
+
+                try {
+                    return static::query()->createOrFirst($key, static::freshCounter($limit));
+                } catch (UniqueConstraintViolationException) {
+                    // Committed after this transaction's snapshot: under
+                    // REPEATABLE READ only a locking read sees it.
+                    return static::query()->where($key)->lockForUpdate()->firstOrFail();
+                }
+            });
     }
 
     public function isUnlimited(): bool

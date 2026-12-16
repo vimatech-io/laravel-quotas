@@ -11,6 +11,7 @@ use VimaTech\LaravelQuotas\Managers\QuotaManager;
 use VimaTech\LaravelQuotas\Models\Plan;
 use VimaTech\LaravelQuotas\Models\Subscription;
 use VimaTech\LaravelQuotas\Models\Usage;
+use VimaTech\LaravelQuotas\Support\BillableLock;
 use VimaTech\LaravelQuotas\Support\LocalSubscriptionGuard;
 
 final class ChangePlanAction
@@ -30,6 +31,10 @@ final class ChangePlanAction
         // the first without the second leaves a billable on a plan whose
         // ceilings never arrived.
         DB::transaction(function () use ($subscription, $newPlan, $billable): void {
+            if ($billable instanceof Model) {
+                BillableLock::acquire($billable);
+            }
+
             $subscription->update(['plan_id' => $newPlan->id]);
 
             if ($billable instanceof Model) {
