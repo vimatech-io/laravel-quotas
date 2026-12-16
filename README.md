@@ -549,8 +549,13 @@ See `config/quotas.php`. The keys that matter most:
 
 A write invalidates the cached counter once its transaction commits, and
 nothing is cached from inside a transaction in the first place, so a rollback
-can never leave a stale count behind. The TTL only bounds how long a counter
-changed *outside* this package can look stale.
+can never leave a stale count behind. A read that loaded the counter just
+before a concurrent write committed can still store that older count after the
+invalidation: within the TTL, `canUse()`, `usageOf()`, `remainingUsage()` and
+`EnsureFeatureIsAvailable` are advisory and may let a request through that
+`incrementUsage()` then refuses. `incrementUsage()` reads the locked row, never
+the cache, and is the one to rely on. Lower `ttl`, or disable the cache, if
+your gates must never lag.
 
 An application that wraps every request in a transaction, or a test suite
 using `RefreshDatabase`, therefore reads every counter from the database: the
