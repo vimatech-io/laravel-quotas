@@ -401,7 +401,10 @@ within a period does not hand the allowance back.
 Two refusals are deliberate. `subscribe()` throws
 `AlreadySubscribedException` when an active subscription already exists: two
 of them for one billable is not a state this package can reason about, and a
-double-clicked form is enough to produce it. And both `subscribe()` and
+double-clicked form is enough to produce it. Concurrent calls are serialised by
+locking the billable's row, which needs the billable model and the
+subscriptions table on the same database connection; on separate connections
+the check still runs, but two simultaneous requests can both pass it. And both `subscribe()` and
 `swapPlan()` throw `PlanNotFoundException` for a deactivated plan: a plan you
 have taken off the catalogue must not stay purchasable by slug. Plans already
 subscribed to keep resolving after they are retired, so nobody loses what they
