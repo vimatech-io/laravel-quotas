@@ -223,14 +223,19 @@ Route::middleware(EnsureSubscriptionIsActive::class)->group(function () {
 Both middlewares share one memoised plan lookup per request, so stacking them
 costs a single subscription resolution.
 
-They distinguish three refusals, because they are three different screens and
-two of them are a sale:
+They distinguish four refusals, because they are different screens and three
+of them are a sale:
 
 | Situation | API | Browser |
 |---|---|---|
 | Not authenticated | `401` | redirect to login |
+| No active subscription (`EnsureSubscriptionIsActive`) | `402` `no_subscription` | redirect to `upgrade_route` |
 | Plan does not grant the feature | `403` `feature_not_in_plan` | redirect to `upgrade_route` |
 | Allowance spent | `402` `limit_reached` | redirect to `upgrade_route` |
+
+An authenticated user that is not an Eloquent model (a `GenericUser` from a
+custom guard, for instance) holds no subscription and no plan, so it gets the
+`no_subscription` and `feature_not_in_plan` refusals.
 
 Set `quotas.middleware.upgrade_route` to your pricing route and a turned-away
 browser lands there with a `quotas-error` flash message. Leave it null and the
