@@ -154,10 +154,14 @@ final class QuotaPeriod
      */
     private function intervalsBefore(CarbonImmutable $anchor, CarbonImmutable $now): int
     {
-        $count = 1;
+        $count = max(1, $this->intervalsBetween($now, $anchor));
 
         while ($this->addIntervals($anchor, -$count)->greaterThan($now)) {
             $count++;
+        }
+
+        while ($count > 1 && $this->addIntervals($anchor, -($count - 1))->lessThanOrEqualTo($now)) {
+            $count--;
         }
 
         return $count;
@@ -210,12 +214,7 @@ final class QuotaPeriod
      */
     private function elapsedIntervals(CarbonImmutable $anchor, CarbonImmutable $now): int
     {
-        $elapsed = max(0, (int) match ($this->interval) {
-            self::DAILY => $anchor->diffInDays($now),
-            self::WEEKLY => $anchor->diffInWeeks($now),
-            self::YEARLY => $anchor->diffInYears($now),
-            default => $anchor->diffInMonths($now),
-        });
+        $elapsed = max(0, $this->intervalsBetween($anchor, $now));
 
         while ($this->addIntervals($anchor, $elapsed + 1)->lessThanOrEqualTo($now)) {
             $elapsed++;
@@ -226,6 +225,20 @@ final class QuotaPeriod
         }
 
         return $elapsed;
+    }
+
+    /**
+     * Carbon's whole-interval count from one date to a later one: an estimate
+     * the callers correct against the actual no-overflow dates.
+     */
+    private function intervalsBetween(CarbonImmutable $from, CarbonImmutable $to): int
+    {
+        return (int) match ($this->interval) {
+            self::DAILY => $from->diffInDays($to),
+            self::WEEKLY => $from->diffInWeeks($to),
+            self::YEARLY => $from->diffInYears($to),
+            default => $from->diffInMonths($to),
+        };
     }
 
     private function addIntervals(CarbonImmutable $anchor, int $count): CarbonImmutable
