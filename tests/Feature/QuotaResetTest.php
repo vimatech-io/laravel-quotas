@@ -172,8 +172,6 @@ it('does not wipe an increment that rolled the counter over after the sweep load
 });
 
 it('keeps sweeping past a counter it cannot reset, then fails loudly', function () {
-    // The bug: under a Cashier resolver, one billable without subscription()
-    // threw inside the chunk and no later counter was reset.
     config()->set('quotas.subscriptions.resolver', 'cashier-stripe');
     app()->forgetScopedInstances();
 

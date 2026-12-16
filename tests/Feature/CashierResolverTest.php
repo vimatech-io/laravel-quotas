@@ -130,13 +130,12 @@ it('anchors quota periods to the cashier subscription start date', function () {
     expect($this->user->usageOf('executions'))->toBe(0);
 });
 
-it('anchors to created_at, the only date column cashier stores', function () {
-    // The fixture used to accept any attribute, so a test could set a
-    // current_period_start column that neither Cashier Stripe nor Cashier
-    // Paddle has on its subscriptions table.
+it('builds no fake subscription with a column cashier does not create', function () {
     expect(fn () => stripeSubscription(['current_period_start' => now()]))
         ->toThrow(LogicException::class, 'current_period_start');
+});
 
+it('anchors to created_at, the only date column cashier stores', function () {
     $this->travelTo('2026-03-10 08:00:00');
     $this->user->fakeSubscription = stripeSubscription(['created_at' => now()->subDays(40)]);
 

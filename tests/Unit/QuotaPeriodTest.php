@@ -148,8 +148,6 @@ it('ignores the anchor when anchored to the calendar', function () {
 });
 
 it('places now inside a period that ends at a future anchor', function () {
-    // The bug: the period started at the future anchor, so every counter was
-    // reset before it, read as rolled over, and reset on each increment.
     $period = new QuotaPeriod(QuotaPeriod::MONTHLY);
     $anchor = CarbonImmutable::parse('2026-03-31 10:00:00');
     $now = CarbonImmutable::parse('2026-03-01 00:00:00');
