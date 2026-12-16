@@ -73,6 +73,10 @@ class Plan extends Model
         return in_array($feature, $this->features ?? [], true);
     }
 
+    /**
+     * The limit as stored in the plan, null when it has none, whether or not
+     * the plan grants the feature. Gate on usageLimit() or isUnlimited().
+     */
     public function getLimit(string $feature): ?int
     {
         $limits = $this->limits ?? [];

@@ -24,7 +24,7 @@ final class UsageResetFailedException extends QuotasException
         public readonly int $failed,
         public readonly int $reset,
     ) {
-        parent::__construct($message, 0, reset($failures) ?: null);
+        parent::__construct($message, 0, $failures === [] ? null : $failures[array_key_first($failures)]);
     }
 
     /**

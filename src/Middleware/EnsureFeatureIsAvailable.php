@@ -45,7 +45,6 @@ final class EnsureFeatureIsAvailable
         // "buy a bigger plan" and "wait for the period to turn over" are
         // different answers, and collapsing them into one status would leave
         // the client unable to tell them apart.
-        // Only an Eloquent model can hold a plan.
         if (! $billable instanceof Model || ! $this->quotaManager->hasFeature($billable, $feature)) {
             throw FeatureNotAvailableException::notGranted($feature);
         }

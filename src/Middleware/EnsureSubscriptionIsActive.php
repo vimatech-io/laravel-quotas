@@ -32,7 +32,6 @@ final class EnsureSubscriptionIsActive
             throw new AuthenticationException;
         }
 
-        // Only an Eloquent model can hold a subscription.
         if (! $billable instanceof Model || ! $this->quotaManager->isSubscribed($billable)) {
             throw SubscriptionRequiredException::make();
         }

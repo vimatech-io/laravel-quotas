@@ -67,10 +67,6 @@ final class CancelSubscriptionAction
         };
     }
 
-    /**
-     * The end of what the customer already holds: a paid period or a running
-     * trial.
-     */
     private function periodEndFor(Subscription $subscription): Carbon
     {
         // Nothing past now was paid for, whatever term was fixed ahead; and a

@@ -347,8 +347,10 @@ if (! $plan->isUnlimited('projects') && $user->projects()->count() >= $plan->usa
 `usageLimit()` returns the plan's limit for the feature, `Usage::UNLIMITED`
 (`-1`) when the plan grants it without naming one, and `0` for a feature not
 listed in `features`. `isUnlimited()` is true only for a feature the
-plan grants with no ceiling. Do not default a missing limit to `0`: a feature
-absent from `limits` is unlimited, not forbidden.
+plan grants with no ceiling. Gate on these two, not on `getLimit()`, which
+returns the raw value stored in `limits` (`null` when there is none) whether or
+not the plan grants the feature. Do not default a missing limit to `0`: a
+feature absent from `limits` is unlimited, not forbidden.
 
 Deletion needs no quota code at all: the count drops, the slot is free.
 
