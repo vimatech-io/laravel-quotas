@@ -5,9 +5,11 @@ declare(strict_types=1);
 use Illuminate\Support\Facades\Event;
 use VimaTech\LaravelQuotas\DTOs\PlanData;
 use VimaTech\LaravelQuotas\Events\UsageReset;
+use VimaTech\LaravelQuotas\Exceptions\UsageResetFailedException;
 use VimaTech\LaravelQuotas\Managers\PlanManager;
 use VimaTech\LaravelQuotas\Models\Usage;
 use VimaTech\LaravelQuotas\Quota\UsageResetter;
+use VimaTech\LaravelQuotas\Tests\Fixtures\CashierUser;
 use VimaTech\LaravelQuotas\Tests\Fixtures\User;
 
 beforeEach(function () {
@@ -166,4 +168,42 @@ it('does not wipe an increment that rolled the counter over after the sweep load
         ->and($this->user->usageOf('executions'))->toBe(1);
 
     Event::assertDispatchedTimes(UsageReset::class, 1);
+});
+
+it('keeps sweeping past a counter it cannot reset, then fails loudly', function () {
+    // The bug: under a Cashier resolver, one billable without subscription()
+    // threw inside the chunk and no later counter was reset.
+    config()->set('quotas.subscriptions.resolver', 'cashier-stripe');
+    app()->forgetScopedInstances();
+
+    $this->travelTo('2026-02-10 09:00:00');
+    $lastMonth = now()->subMonth();
+
+    $broken = Usage::query()->create([
+        'billable_type' => $this->user->getMorphClass(),
+        'billable_id' => $this->user->getKey(),
+        'feature' => 'executions',
+        'used' => 4,
+        'limit' => 5,
+        'reset_at' => $lastMonth,
+    ]);
+
+    $cashierUser = CashierUser::query()->create(['name' => 'Grace', 'email' => 'grace@example.test']);
+    $healthy = Usage::query()->create([
+        'billable_type' => $cashierUser->getMorphClass(),
+        'billable_id' => $cashierUser->getKey(),
+        'feature' => 'executions',
+        'used' => 4,
+        'limit' => 5,
+        'reset_at' => $lastMonth,
+    ]);
+
+    $this->artisan('quotas:reset')
+        ->expectsOutputToContain("Usage counter #{$broken->id}")
+        ->assertFailed();
+
+    expect($healthy->fresh()->used)->toBe(0)
+        ->and($broken->fresh()->used)->toBe(4)
+        ->and(fn () => app(UsageResetter::class)->sweep())
+        ->toThrow(UsageResetFailedException::class, '1 usage counter(s) could not be reset');
 });

@@ -7,8 +7,10 @@ namespace VimaTech\LaravelQuotas\Quota;
 use Carbon\CarbonImmutable;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Support\Facades\DB;
+use Throwable;
 use VimaTech\LaravelQuotas\Contracts\SubscriptionResolverInterface;
 use VimaTech\LaravelQuotas\Events\UsageReset;
+use VimaTech\LaravelQuotas\Exceptions\UsageResetFailedException;
 use VimaTech\LaravelQuotas\Models\Usage;
 
 /**
@@ -84,16 +86,22 @@ final class UsageResetter
     /**
      * Reset every counter whose period has rolled over.
      *
+     * One counter that cannot be reset does not hold back the others: they
+     * are all swept, then the failures are raised together.
+     *
      * @return int the number of counters reset
+     *
+     * @throws UsageResetFailedException
      */
     public function sweep(int $chunkSize = 500): int
     {
         $reset = 0;
+        $failures = [];
 
         Usage::query()
             ->with('billable')
             ->orderBy('id')
-            ->chunkById($chunkSize, function ($usages) use (&$reset): void {
+            ->chunkById($chunkSize, function ($usages) use (&$reset, &$failures): void {
                 foreach ($usages as $usage) {
                     $billable = $usage->billable;
 
@@ -103,11 +111,19 @@ final class UsageResetter
                         continue;
                     }
 
-                    if ($this->resetIfRolledOver($billable, $usage)) {
-                        $reset++;
+                    try {
+                        if ($this->resetIfRolledOver($billable, $usage)) {
+                            $reset++;
+                        }
+                    } catch (Throwable $e) {
+                        $failures[$usage->getKey()] = $e;
                     }
                 }
             });
+
+        if ($failures !== []) {
+            throw UsageResetFailedException::forCounters($failures, $reset);
+        }
 
         return $reset;
     }

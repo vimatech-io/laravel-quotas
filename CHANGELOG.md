@@ -10,6 +10,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 
 - `Plan::usageLimit(string $feature): int`: the plan's limit for a feature, or `Usage::UNLIMITED` when it names none. Every limit the package reads or writes now goes through it.
+- `UsageResetFailedException` (extends `QuotasException`), raised by `UsageResetter::sweep()` once every counter has been swept, when some could not be reset. `$failures` holds each error keyed by usage id, `$reset` the number of counters that were reset; the first failure is the exception's previous.
 
 ### Changed
 
@@ -25,6 +26,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Behaviour change.** `swapPlan()` deleted the usage rows of features the new plan does not meter, and the swap back recreated them at zero, so a quota spent in the current period was refilled by swapping down and back up (6 consumed on a limit of 3). The rows are now kept with their count: a feature the new plan does not grant keeps its `used` with a `limit` of `0`, and a feature granted without a ceiling takes `Usage::UNLIMITED`. Code that read the absence of a usage row as "the plan does not meter this feature" must check the plan instead.
 - A usage row created by `swapPlan()` had no `reset_at`, which reads as a counter from an earlier period: the first read reset it and dispatched a spurious `UsageReset`. The swap now opens the row in the current period.
 - **Behaviour change.** A period anchor in the future (a `current_period_start` set ahead, or a resolver anchor slightly ahead of the application clock) made the current period start at that anchor, so every counter read as belonging to an earlier period: each increment reset it and the ceiling was never enforced (10 increments accepted on a limit of 3). The period containing now now ends at the future anchor and starts one interval before it, so counters roll over when the anchor is reached. `periodEndsAt()` returns the anchor in that case, where it returned one interval after it.
+- **Behaviour change.** `quotas:reset` stopped at the first counter it could not reset: under a Cashier resolver, one billable without a `subscription()` method threw inside the chunk and no later counter was reset. Each counter is now reset on its own. The command lists every counter that failed, reports the exception to the application's exception handler and exits with a failure code. `UsageResetter::sweep()` now raises `UsageResetFailedException` after the sweep, where it raised the first error mid-sweep; code catching a specific exception around it must catch `UsageResetFailedException` (or `QuotasException`) and read `$failures`.
 - The README's standing-limits example defaulted a missing limit to `0`, refusing every project to a plan that grants the feature without a ceiling. It now checks `hasFeature()` and `isUnlimited()` first.
 
 ## [1.3.2] - 2026-10-05

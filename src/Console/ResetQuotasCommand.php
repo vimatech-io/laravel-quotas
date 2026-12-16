@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace VimaTech\LaravelQuotas\Console;
 
 use Illuminate\Console\Command;
+use VimaTech\LaravelQuotas\Exceptions\UsageResetFailedException;
 use VimaTech\LaravelQuotas\Quota\UsageResetter;
 
 final class ResetQuotasCommand extends Command
@@ -17,7 +18,19 @@ final class ResetQuotasCommand extends Command
     {
         $chunk = max(1, (int) $this->option('chunk'));
 
-        $reset = $resetter->sweep($chunk);
+        try {
+            $reset = $resetter->sweep($chunk);
+        } catch (UsageResetFailedException $e) {
+            report($e);
+
+            foreach ($e->failures as $usageId => $failure) {
+                $this->error("Usage counter #{$usageId}: {$failure->getMessage()}");
+            }
+
+            $this->error($e->getMessage());
+
+            return self::FAILURE;
+        }
 
         $this->info($reset === 0
             ? 'No usage counters needed resetting.'
