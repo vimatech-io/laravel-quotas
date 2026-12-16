@@ -202,6 +202,11 @@ public function store(Request $request)
 }
 ```
 
+`incrementUsage()` takes no idempotency key: every call consumes. A queued job
+that increments and is then retried (a timeout, an exception after the
+increment) consumes twice. Increment once the work has succeeded, or record in
+your own table which operation already consumed and skip the call on a retry.
+
 ### 6. Protect routes
 
 ```php
@@ -251,6 +256,12 @@ php artisan quotas:reset
 
 The command is registered on the scheduler daily. Turn that off with
 `quotas.quotas.schedule_reset` if you would rather run it yourself.
+
+A counter that cannot be reset (under a Cashier resolver, a billable model
+without Cashier's `Billable` trait, for instance) does not stop the sweep. Every
+other counter is still reset; the command then lists each failure, reports a
+`UsageResetFailedException` to your exception handler and exits with a failure
+code.
 
 ```php
 'quotas' => [
@@ -514,6 +525,15 @@ changed *outside* this package can look stale.
 An application that wraps every request in a transaction, or a test suite
 using `RefreshDatabase`, therefore reads every counter from the database: the
 cache only serves reads made outside a transaction.
+
+A cached counter is keyed by `quotas.cache.prefix`, the billable's morph class,
+its key and the feature, and nothing else: not the database connection. An
+application with one database per tenant and one shared cache store therefore
+shares counters between two tenants whose billables have the same class and
+id. Give each tenant its own key space when tenancy is initialised: a
+per-tenant `quotas.cache.prefix` or `quotas.cache.store`, or a cache store your
+tenancy package already prefixes per tenant. Otherwise set
+`quotas.cache.enabled` to `false`.
 
 ## Testing
 
