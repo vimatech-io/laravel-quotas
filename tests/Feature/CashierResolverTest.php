@@ -130,6 +130,35 @@ it('anchors quota periods to the cashier subscription start date', function () {
     expect($this->user->usageOf('executions'))->toBe(0);
 });
 
+it('anchors to created_at, the only date column cashier stores', function () {
+    // The fixture used to accept any attribute, so a test could set a
+    // current_period_start column that neither Cashier Stripe nor Cashier
+    // Paddle has on its subscriptions table.
+    expect(fn () => stripeSubscription(['current_period_start' => now()]))
+        ->toThrow(LogicException::class, 'current_period_start');
+
+    $this->travelTo('2026-03-10 08:00:00');
+    $this->user->fakeSubscription = stripeSubscription(['created_at' => now()->subDays(40)]);
+
+    expect(app(SubscriptionResolverInterface::class)->anchor($this->user)?->toDateTimeString())
+        ->toBe('2026-01-29 08:00:00');
+});
+
+it('anchors to a current_period_start column the application maintains', function () {
+    $this->travelTo('2026-03-10 08:00:00');
+
+    $this->user->fakeSubscription = new class(['stripe_price' => 'price_monthly_pro', 'created_at' => now()->subDays(40), 'current_period_start' => now()->subDays(3)]) extends FakeCashierSubscription
+    {
+        protected function columns(): array
+        {
+            return [...parent::columns(), 'current_period_start'];
+        }
+    };
+
+    expect(app(SubscriptionResolverInterface::class)->anchor($this->user)?->toDateTimeString())
+        ->toBe('2026-03-07 08:00:00');
+});
+
 it('asks cashier for the configured subscription type', function () {
     config()->set('quotas.subscriptions.cashier_type', 'main');
     app()->forgetScopedInstances();

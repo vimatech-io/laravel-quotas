@@ -263,11 +263,19 @@ The command is registered on the scheduler daily. Turn that off with
 ],
 ```
 
-Periods are measured from `current_period_start` (the date the customer is
-actually billed on), falling back to when the subscription was created. That
-distinction matters after a plan change: providers reset the billing cycle on
-proration, and anchoring to the creation date would drift the quota reset away
-from the invoice date permanently.
+Where the anniversary comes from depends on the resolver:
+
+- **`local`**: the subscription's `current_period_start`, falling back to its
+  `created_at`.
+- **`cashier-stripe` and `cashier-paddle`**: the Cashier subscription's
+  `created_at`. Cashier's `subscriptions` table has no billing period column,
+  and this package never calls the provider, so when the billing cycle moves
+  at Stripe or Paddle (a plan change that resets the cycle, a new billing
+  anchor) quotas keep renewing on the creation anniversary rather than on the
+  invoice date. If your application adds a `current_period_start` column to
+  Cashier's `subscriptions` table and keeps it in sync from the provider's
+  webhooks, the resolver uses it instead. A feature anchored to the calendar
+  (below) does not depend on the anniversary at all.
 
 `manual` never rolls over on its own: you call `$user->resetUsage('feature')`.
 
