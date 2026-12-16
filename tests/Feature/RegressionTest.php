@@ -3,6 +3,7 @@
 declare(strict_types=1);
 
 use Carbon\CarbonImmutable;
+use Illuminate\Database\Events\QueryExecuted;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Event;
 use VimaTech\LaravelQuotas\Actions\CancelSubscriptionAction;
@@ -634,8 +635,18 @@ it('survives a first-use increment creating the counter while a swap creates it 
     $user->subscribe('open');
 
     $raced = false;
-    DB::connection()->beforeExecuting(function (string $query) use (&$raced, $user): void {
-        if ($raced || ! preg_match('/^insert\b.*\binto\s+[`"]?quota_usages\b/i', $query)) {
+    // Committed by another connection after the existence check and before
+    // the insert: a row added inside the insert's savepoint would be rolled
+    // back with it, which no concurrent request can do.
+    $collided = false;
+    DB::listen(function (QueryExecuted $query) use (&$raced, &$collided, $user): void {
+        if ($raced) {
+            $collided = $collided || (bool) preg_match('/^insert\b.*\binto\s+[`"]?quota_usages\b/i', $query->sql);
+
+            return;
+        }
+
+        if (! preg_match('/^select\b.*\bfrom\s+[`"]?quota_usages\b/i', $query->sql)) {
             return;
         }
 
@@ -656,6 +667,7 @@ it('survives a first-use increment creating the counter while a swap creates it 
     $counter = Usage::query()->forBillable($user)->forFeature('x')->sole();
 
     expect($raced)->toBeTrue()
+        ->and($collided)->toBeTrue()
         ->and($counter->used)->toBe(1)
         ->and($counter->limit)->toBe(30);
 });
@@ -667,4 +679,22 @@ it('subscribes with no allowance on the usage row of a feature only present in l
     $user->subscribe('odd');
 
     expect(Usage::query()->forBillable($user)->forFeature('x')->first()?->limit)->toBe(0);
+});
+
+it('creates a usage counter as an Eloquent model, on every path', function () {
+    // The bug: counters were inserted with insertOrIgnore, which no model
+    // event observes and which MySQL uses to downgrade every error.
+    Plan::query()->create(['name' => 'Open', 'slug' => 'open', 'features' => ['x', 'y'], 'limits' => []]);
+    Plan::query()->create(['name' => 'Metered', 'slug' => 'metered', 'features' => ['x', 'y'], 'limits' => ['x' => 30]]);
+    $created = [];
+    Usage::created(function (Usage $usage) use (&$created): void {
+        $created[] = $usage->feature;
+    });
+    $user = regressionUser();
+    $user->subscribe('open');
+
+    $user->incrementUsage('y');
+    $user->swapPlan('metered');
+
+    expect($created)->toBe(['y', 'x']);
 });

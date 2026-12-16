@@ -9,6 +9,7 @@ use Illuminate\Database\Eloquent\Factories\Factory;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\MorphTo;
+use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Support\Carbon;
 
 /**
@@ -85,28 +86,22 @@ class Usage extends Model
     }
 
     /**
-     * Create the counter if it is missing, tolerating a concurrent creation.
-     *
-     * Relies on the unique index over (billable_type, billable_id, feature):
-     * the insert skips a conflicting row instead of raising, so a racing
-     * creation neither fails nor poisons an enclosing transaction.
+     * The billable's counter for a feature, created in the current period if
+     * it is missing. The only way this package creates a counter.
      *
      * @internal
      */
-    public static function open(Model $billable, string $feature, int $limit): void
+    public static function open(Model $billable, string $feature, int $limit): self
     {
-        if (static::query()->forBillable($billable)->forFeature($feature)->exists()) {
-            return;
+        $key = static::counterKey($billable, $feature);
+
+        try {
+            return static::query()->firstOrCreate($key, static::freshCounter($limit));
+        } catch (UniqueConstraintViolationException) {
+            // Created concurrently, after this transaction's first read: under
+            // REPEATABLE READ only a locking read sees the committed row.
+            return static::query()->where($key)->lockForUpdate()->firstOrFail();
         }
-
-        $now = now();
-
-        static::query()->insertOrIgnore([
-            ...static::counterKey($billable, $feature),
-            ...static::freshCounter($limit),
-            'created_at' => $now,
-            'updated_at' => $now,
-        ]);
     }
 
     public function isUnlimited(): bool

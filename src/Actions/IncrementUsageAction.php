@@ -62,8 +62,7 @@ final class IncrementUsageAction
                 ->forBillable($billable)
                 ->forFeature($feature)
                 ->lockForUpdate()
-                ->first()
-                ?? Usage::query()->create($this->defaultAttributes($billable, $feature, $limit));
+                ->firstOrFail();
 
             // The plan is the source of truth. A stale row must never grant
             // more (or less) than what the subscribed plan actually allows.
@@ -96,13 +95,5 @@ final class IncrementUsageAction
         if ($usage->hasReachedLimit()) {
             event(new UsageLimitReached($billable, $feature, $usage->used, $usage->limit));
         }
-    }
-
-    /**
-     * @return array<string, mixed>
-     */
-    private function defaultAttributes(Model $billable, string $feature, int $limit): array
-    {
-        return [...Usage::counterKey($billable, $feature), ...Usage::freshCounter($limit)];
     }
 }

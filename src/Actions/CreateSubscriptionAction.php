@@ -111,10 +111,12 @@ final class CreateSubscriptionAction
     private function initializeUsageRecords(Model $billable, Plan $plan): void
     {
         foreach (array_keys($plan->limits ?? []) as $feature) {
-            Usage::query()->updateOrCreate(
-                Usage::counterKey($billable, $feature),
-                Usage::freshCounter($plan->usageLimit($feature)),
-            );
+            $limit = $plan->usageLimit($feature);
+            $usage = Usage::open($billable, $feature, $limit);
+
+            if (! $usage->wasRecentlyCreated) {
+                $usage->update(Usage::freshCounter($limit));
+            }
 
             $this->quotaManager->clearCache($billable, $feature);
         }
