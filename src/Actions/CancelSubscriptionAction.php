@@ -40,18 +40,26 @@ final class CancelSubscriptionAction
     }
 
     /**
-     * When a cancelled-at-period-end subscription actually stops.
-     *
-     * The customer has already paid for the period in progress and keeps it.
-     * That period is whatever the subscription was sold for: a yearly
-     * subscriber cancelling on day one keeps the year.
+     * When a cancelled-at-period-end subscription actually stops: the end of
+     * what the customer already holds, a paid period or a running trial.
      */
-    private function periodEndFor(Subscription $subscription): ?Carbon
+    private function periodEndFor(Subscription $subscription): Carbon
     {
         // A term already fixed by an earlier cancellation, or by the
         // application, is the authority.
         if ($subscription->ends_at !== null) {
             return $subscription->ends_at;
+        }
+
+        // A trial was never paid for: the period that runs on after it is not
+        // the customer's to keep.
+        if ($subscription->status === SubscriptionStatus::Trialing && $subscription->trial_ends_at !== null) {
+            return $subscription->trial_ends_at;
+        }
+
+        // The period in progress is the one the failed payment was for.
+        if ($subscription->status === SubscriptionStatus::PastDue) {
+            return now();
         }
 
         if ($subscription->current_period_end !== null) {
@@ -65,8 +73,8 @@ final class CancelSubscriptionAction
         $interval = $subscription->interval ?? BillingInterval::Monthly;
         $end = $interval->endFrom($start);
 
-        // A lifetime subscription has no period to run out: cancelling one can
-        // only mean it never ends, so leave the term open.
-        return $end === null ? null : Carbon::instance($end);
+        // A lifetime subscription has no period end to wait for, so it stops
+        // now, which is also what the active scope already made of it.
+        return $end === null ? now() : Carbon::instance($end);
     }
 }

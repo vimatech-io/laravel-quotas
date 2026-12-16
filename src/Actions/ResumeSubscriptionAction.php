@@ -37,7 +37,9 @@ final class ResumeSubscriptionAction
             : $interval->endFrom($start);
 
         $subscription->update([
-            'status' => SubscriptionStatus::Active,
+            'status' => $subscription->trial_ends_at?->isFuture()
+                ? SubscriptionStatus::Trialing
+                : SubscriptionStatus::Active,
             'cancelled_at' => null,
             'ends_at' => null,
             'past_due_since' => null,

@@ -3,6 +3,7 @@
 declare(strict_types=1);
 
 use Carbon\CarbonImmutable;
+use VimaTech\LaravelQuotas\Actions\CancelSubscriptionAction;
 use VimaTech\LaravelQuotas\Contracts\QuotaAware;
 use VimaTech\LaravelQuotas\Contracts\SubscriptionResolverInterface;
 use VimaTech\LaravelQuotas\Enums\BillingInterval;
@@ -270,4 +271,75 @@ it('exposes every read-side trait method through the QuotaAware contract', funct
     foreach (['hasUnlimited', 'isSubscribedTo', 'resetUsage', 'usageOf', 'remainingUsage'] as $method) {
         expect($contract->hasMethod($method))->toBeTrue("QuotaAware is missing {$method}()");
     }
+});
+
+it('ends a trial cancelled at period end when the trial ends', function () {
+    // The bug: the term was taken from current_period_end, a month out, so a
+    // seven-day trial cancelled on day one kept access for 31 days.
+    $this->travelTo('2026-12-01 10:00:00');
+    Plan::query()->create(['name' => 'Pro', 'slug' => 'pro', 'features' => ['a'], 'limits' => ['a' => 5], 'trial_days' => 7]);
+    $user = regressionUser();
+    $user->subscribe('pro');
+
+    $subscription = $user->cancelSubscription();
+
+    expect($subscription->ends_at?->toDateTimeString())->toBe('2026-12-08 10:00:00');
+
+    $this->travelTo('2026-12-09 10:00:00');
+    app(QuotaManager::class)->flush();
+
+    expect($user->isSubscribed())->toBeFalse();
+});
+
+it('resumes a cancelled trial as a trial that still expires', function () {
+    // The bug: resuming wrote Active, and only Trialing rows look at
+    // trial_ends_at, so the resumed trial never expired.
+    $this->travelTo('2026-12-01 10:00:00');
+    Plan::query()->create(['name' => 'Pro', 'slug' => 'pro', 'features' => ['a'], 'limits' => ['a' => 5], 'trial_days' => 7]);
+    $user = regressionUser();
+    $user->subscribe('pro');
+    $user->cancelSubscription();
+
+    $resumed = $user->resumeSubscription();
+
+    expect($resumed->status)->toBe(SubscriptionStatus::Trialing)
+        ->and($resumed->trial_ends_at?->toDateTimeString())->toBe('2026-12-08 10:00:00');
+
+    $this->travelTo('2027-06-01 10:00:00');
+    app(QuotaManager::class)->flush();
+
+    expect($user->isSubscribed())->toBeFalse();
+});
+
+it('does not hand a past-due subscriber their access back by cancelling', function () {
+    // The bug: a past-due row outside its grace window became Cancelled with a
+    // future ends_at, which the active scope accepts.
+    $this->travelTo('2026-12-10 10:00:00');
+    Plan::query()->create(['name' => 'Pro', 'slug' => 'pro', 'features' => ['a'], 'limits' => ['a' => 5]]);
+    $user = regressionUser();
+    $subscription = $user->subscribe('pro');
+    $subscription->update(['status' => SubscriptionStatus::PastDue, 'past_due_since' => now()]);
+    app(QuotaManager::class)->flush();
+    expect($user->isSubscribed())->toBeFalse();
+
+    app(CancelSubscriptionAction::class)->execute($subscription->fresh());
+    app(QuotaManager::class)->flush();
+
+    expect($user->isSubscribed())->toBeFalse()
+        ->and($subscription->fresh()->ends_at?->toDateTimeString())->toBe('2026-12-10 10:00:00');
+});
+
+it('records a lifetime subscription cancelled at period end as ended now', function () {
+    // The bug: a lifetime interval has no period end, so ends_at was written
+    // null. The scope reads a Cancelled row without ends_at as over, so access
+    // stopped at once while the row claimed the term was still open.
+    $this->travelTo('2026-12-01 10:00:00');
+    Plan::query()->create(['name' => 'Pro', 'slug' => 'pro', 'features' => ['a'], 'limits' => ['a' => 5]]);
+    $user = regressionUser();
+    $user->subscribe('pro', BillingInterval::Lifetime);
+
+    $subscription = $user->cancelSubscription();
+
+    expect($subscription->ends_at?->toDateTimeString())->toBe('2026-12-01 10:00:00')
+        ->and($user->isSubscribed())->toBeFalse();
 });

@@ -11,6 +11,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - `composer.json`: the package `homepage` now points to `https://vimatech.io/open-source/`, and the author entry carries a `homepage` (`https://adelzemzemi.com/`). Packagist metadata only, no code change.
 
+### Fixed
+
+- Cancelling a trialing local subscription at period end set `ends_at` to the end of the billing period, one month or one year out, so a 7-day trial cancelled on day one kept access for 31 days. It now ends when the trial ends. Resuming a cancelled subscription whose trial is still running now restores it as `Trialing`; it was resumed as `Active`, which never looks at `trial_ends_at`, so the trial never expired. Rows cancelled before this release keep the `ends_at` they were given.
+- Cancelling a `PastDue` local subscription at period end set `ends_at` to the end of the unpaid period, and a `Cancelled` row with a future `ends_at` counts as active: a subscriber whose access had been cut for non-payment got it back by cancelling. A past-due subscription cancelled at period end now ends immediately.
+- Cancelling a `Lifetime` local subscription at period end wrote `ends_at = null`. The active scope reads a cancelled row without `ends_at` as over, so access already stopped at once, while the row claimed an open term. `ends_at` is now the moment of cancellation, which matches what the package already did with the row. Access is unchanged.
+
 ## [1.3.2] - 2026-10-05
 
 ### Changed
