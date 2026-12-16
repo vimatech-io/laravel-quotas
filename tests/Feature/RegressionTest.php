@@ -608,3 +608,12 @@ it('survives a first-use increment creating the counter while a swap creates it 
         ->and($counter->used)->toBe(1)
         ->and($counter->limit)->toBe(30);
 });
+
+it('subscribes with no allowance on the usage row of a feature only present in limits', function () {
+    Plan::query()->create(['name' => 'Odd', 'slug' => 'odd', 'features' => ['b'], 'limits' => ['x' => 5]]);
+    $user = regressionUser();
+
+    $user->subscribe('odd');
+
+    expect(Usage::query()->forBillable($user)->forFeature('x')->first()?->limit)->toBe(0);
+});

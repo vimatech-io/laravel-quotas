@@ -234,8 +234,12 @@ it('keeps a bounded number of sweep failures and counts the rest', function () {
         app(UsageResetter::class)->sweep();
         $this->fail('The sweep did not raise its failures.');
     } catch (UsageResetFailedException $e) {
+        $first = $e->failures[array_key_first($e->failures)];
+
         expect($e->failures)->toHaveCount($kept)
-            ->and($e->failed)->toBe($kept + 5);
+            ->and($e->failed)->toBe($kept + 5)
+            ->and($e->getPrevious())->toBe($first)
+            ->and($e->getMessage())->toContain($first->getMessage());
     }
 
     $this->artisan('quotas:reset')
