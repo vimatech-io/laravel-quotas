@@ -73,6 +73,10 @@ class Plan extends Model
         return in_array($feature, $this->features ?? [], true);
     }
 
+    /**
+     * The limit as stored in the plan, null when it has none, whether or not
+     * the plan grants the feature. Gate on usageLimit() or isUnlimited().
+     */
     public function getLimit(string $feature): ?int
     {
         $limits = $this->limits ?? [];
@@ -80,9 +84,23 @@ class Plan extends Model
         return isset($limits[$feature]) ? (int) $limits[$feature] : null;
     }
 
+    /**
+     * The ceiling a usage counter of this feature takes under this plan: 0
+     * for a feature it does not grant, Usage::UNLIMITED for one it grants
+     * without a limit.
+     */
+    public function usageLimit(string $feature): int
+    {
+        if (! $this->hasFeature($feature)) {
+            return 0;
+        }
+
+        return $this->getLimit($feature) ?? Usage::UNLIMITED;
+    }
+
     public function isUnlimited(string $feature): bool
     {
-        return $this->getLimit($feature) === Usage::UNLIMITED;
+        return $this->usageLimit($feature) === Usage::UNLIMITED;
     }
 
     /**

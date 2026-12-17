@@ -139,11 +139,32 @@ final class QuotaPeriod
             return [$start, $this->addIntervals($start, 1)];
         }
 
-        // An anchor in the future belongs to a subscription that has not begun:
-        // the period starts with it rather than winding backwards.
-        $elapsed = $anchor->greaterThan($now) ? 0 : $this->elapsedIntervals($anchor, $now);
+        $elapsed = $anchor->greaterThan($now)
+            ? -$this->intervalsBefore($anchor, $now)
+            : $this->elapsedIntervals($anchor, $now);
 
         return [$this->addIntervals($anchor, $elapsed), $this->addIntervals($anchor, $elapsed + 1)];
+    }
+
+    /**
+     * How many intervals back from a future anchor the period containing now
+     * starts. A period that started at the anchor would lie wholly in the
+     * future, every counter would read as rolled over, and each increment
+     * would reset it.
+     */
+    private function intervalsBefore(CarbonImmutable $anchor, CarbonImmutable $now): int
+    {
+        $count = max(1, $this->intervalsBetween($now, $anchor));
+
+        while ($this->addIntervals($anchor, -$count)->greaterThan($now)) {
+            $count++;
+        }
+
+        while ($count > 1 && $this->addIntervals($anchor, -($count - 1))->lessThanOrEqualTo($now)) {
+            $count--;
+        }
+
+        return $count;
     }
 
     private static function anchoringFor(string $feature): PeriodAnchor
@@ -193,12 +214,7 @@ final class QuotaPeriod
      */
     private function elapsedIntervals(CarbonImmutable $anchor, CarbonImmutable $now): int
     {
-        $elapsed = max(0, (int) match ($this->interval) {
-            self::DAILY => $anchor->diffInDays($now),
-            self::WEEKLY => $anchor->diffInWeeks($now),
-            self::YEARLY => $anchor->diffInYears($now),
-            default => $anchor->diffInMonths($now),
-        });
+        $elapsed = max(0, $this->intervalsBetween($anchor, $now));
 
         while ($this->addIntervals($anchor, $elapsed + 1)->lessThanOrEqualTo($now)) {
             $elapsed++;
@@ -209,6 +225,20 @@ final class QuotaPeriod
         }
 
         return $elapsed;
+    }
+
+    /**
+     * Carbon's whole-interval count from one date to a later one: an estimate
+     * the callers correct against the actual no-overflow dates.
+     */
+    private function intervalsBetween(CarbonImmutable $from, CarbonImmutable $to): int
+    {
+        return (int) match ($this->interval) {
+            self::DAILY => $from->diffInDays($to),
+            self::WEEKLY => $from->diffInWeeks($to),
+            self::YEARLY => $from->diffInYears($to),
+            default => $from->diffInMonths($to),
+        };
     }
 
     private function addIntervals(CarbonImmutable $anchor, int $count): CarbonImmutable

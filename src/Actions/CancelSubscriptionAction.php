@@ -26,6 +26,7 @@ final class CancelSubscriptionAction
             'status' => SubscriptionStatus::Cancelled,
             'cancelled_at' => now(),
             'ends_at' => $immediately ? now() : $this->periodEndFor($subscription),
+            ...$this->cancelledState($subscription),
         ]);
 
         $billable = $subscription->billable;
@@ -40,18 +41,50 @@ final class CancelSubscriptionAction
     }
 
     /**
-     * When a cancelled-at-period-end subscription actually stops.
+     * Once the status says Cancelled, past_due_since and trial_ends_at are the
+     * only record of what was cancelled, and resuming reads trial_ends_at. A
+     * value left by an application that recovered a payment or converted a
+     * trial must not survive into that record.
      *
-     * The customer has already paid for the period in progress and keeps it.
-     * That period is whatever the subscription was sold for: a yearly
-     * subscriber cancelling on day one keeps the year.
+     * @return array{past_due_since: Carbon|null, trial_ends_at: Carbon|null}
      */
-    private function periodEndFor(Subscription $subscription): ?Carbon
+    private function cancelledState(Subscription $subscription): array
     {
+        return match ($subscription->status) {
+            SubscriptionStatus::Cancelled => [
+                'past_due_since' => $subscription->past_due_since,
+                'trial_ends_at' => $subscription->trial_ends_at,
+            ],
+            SubscriptionStatus::PastDue => [
+                'past_due_since' => $subscription->past_due_since ?? $subscription->updated_at ?? now(),
+                'trial_ends_at' => null,
+            ],
+            SubscriptionStatus::Trialing => [
+                'past_due_since' => null,
+                'trial_ends_at' => $subscription->trial_ends_at,
+            ],
+            default => ['past_due_since' => null, 'trial_ends_at' => null],
+        };
+    }
+
+    private function periodEndFor(Subscription $subscription): Carbon
+    {
+        // Nothing past now was paid for, whatever term was fixed ahead; and a
+        // past-due row that resumed would grant that unpaid term.
+        if ($subscription->status === SubscriptionStatus::PastDue) {
+            return $subscription->ends_at?->isPast() ? $subscription->ends_at : now();
+        }
+
         // A term already fixed by an earlier cancellation, or by the
         // application, is the authority.
         if ($subscription->ends_at !== null) {
             return $subscription->ends_at;
+        }
+
+        // A trial was never paid for: the period that runs on after it is not
+        // the customer's to keep.
+        if ($subscription->status === SubscriptionStatus::Trialing && $subscription->trial_ends_at !== null) {
+            return $subscription->trial_ends_at;
         }
 
         if ($subscription->current_period_end !== null) {
@@ -65,8 +98,7 @@ final class CancelSubscriptionAction
         $interval = $subscription->interval ?? BillingInterval::Monthly;
         $end = $interval->endFrom($start);
 
-        // A lifetime subscription has no period to run out: cancelling one can
-        // only mean it never ends, so leave the term open.
-        return $end === null ? null : Carbon::instance($end);
+        // A lifetime subscription has no period end to wait for.
+        return $end === null ? now() : Carbon::instance($end);
     }
 }

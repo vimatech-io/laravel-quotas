@@ -101,9 +101,9 @@ final class QuotaManager
             return true;
         }
 
-        $limit = $plan->getLimit($feature);
+        $limit = $plan->usageLimit($feature);
 
-        if ($limit === null || $limit === Usage::UNLIMITED) {
+        if ($limit === Usage::UNLIMITED) {
             return false;
         }
 
@@ -151,9 +151,9 @@ final class QuotaManager
             return 0;
         }
 
-        $limit = $plan->getLimit($feature);
+        $limit = $plan->usageLimit($feature);
 
-        if ($limit === null || $limit === Usage::UNLIMITED) {
+        if ($limit === Usage::UNLIMITED) {
             return null;
         }
 
@@ -168,15 +168,7 @@ final class QuotaManager
      */
     public function isUnlimited(Model $billable, string $feature): bool
     {
-        $plan = $this->currentPlan($billable);
-
-        if ($plan === null || ! $plan->hasFeature($feature)) {
-            return false;
-        }
-
-        $limit = $plan->getLimit($feature);
-
-        return $limit === null || $limit === Usage::UNLIMITED;
+        return $this->currentPlan($billable)?->isUnlimited($feature) ?? false;
     }
 
     /**

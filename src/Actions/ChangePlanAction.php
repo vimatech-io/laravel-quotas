@@ -11,6 +11,7 @@ use VimaTech\LaravelQuotas\Managers\QuotaManager;
 use VimaTech\LaravelQuotas\Models\Plan;
 use VimaTech\LaravelQuotas\Models\Subscription;
 use VimaTech\LaravelQuotas\Models\Usage;
+use VimaTech\LaravelQuotas\Support\BillableLock;
 use VimaTech\LaravelQuotas\Support\LocalSubscriptionGuard;
 
 final class ChangePlanAction
@@ -30,6 +31,10 @@ final class ChangePlanAction
         // the first without the second leaves a billable on a plan whose
         // ceilings never arrived.
         DB::transaction(function () use ($subscription, $newPlan, $billable): void {
+            if ($billable instanceof Model) {
+                BillableLock::acquire($billable);
+            }
+
             $subscription->update(['plan_id' => $newPlan->id]);
 
             if ($billable instanceof Model) {
@@ -53,61 +58,21 @@ final class ChangePlanAction
     /**
      * Bring the billable's usage rows in line with the plan it is now on.
      *
-     * Both directions matter. Features the new plan grants take its ceilings;
-     * features it does not grant have their rows revoked, so a downgrade stops
-     * advertising an allowance the customer no longer has.
+     * Rows are never deleted: a counter dropped on a downgrade and recreated
+     * at zero on the way back up would refill an allowance already spent in
+     * this period. A feature the new plan does not grant keeps its count and
+     * advertises no allowance.
      */
     private function syncUsageLimits(Model $billable, Plan $newPlan): void
     {
-        $limits = $newPlan->limits ?? [];
-
-        foreach ($limits as $feature => $limit) {
-            // Query the model directly rather than through the HasQuotas trait:
-            // any Eloquent model can be billable, the trait is only a
-            // convenience API.
-            Usage::query()->updateOrCreate(
-                [
-                    'billable_type' => $billable->getMorphClass(),
-                    'billable_id' => $billable->getKey(),
-                    'feature' => $feature,
-                ],
-                ['limit' => (int) $limit]
-            );
-
-            $this->quotaManager->clearCache($billable, $feature);
+        foreach (array_keys($newPlan->limits ?? []) as $feature) {
+            Usage::open($billable, $feature, $newPlan->usageLimit($feature));
         }
 
-        $this->revokeDroppedFeatures($billable, array_keys($limits));
-    }
+        foreach (Usage::query()->forBillable($billable)->get() as $usage) {
+            $usage->update(['limit' => $newPlan->usageLimit($usage->feature)]);
 
-    /**
-     * Drop the usage rows for features the new plan does not meter.
-     *
-     * The counters are deleted rather than zeroed: the row exists to hold an
-     * allowance, and there is no allowance any more. A later upgrade recreates
-     * it from the plan, which is the only source of truth for a ceiling
-     * anyway.
-     *
-     * @param  array<int, string>  $keptFeatures
-     */
-    private function revokeDroppedFeatures(Model $billable, array $keptFeatures): void
-    {
-        $dropped = Usage::query()
-            ->forBillable($billable)
-            ->when($keptFeatures !== [], fn ($query) => $query->whereNotIn('feature', $keptFeatures))
-            ->pluck('feature');
-
-        if ($dropped->isEmpty()) {
-            return;
-        }
-
-        Usage::query()
-            ->forBillable($billable)
-            ->whereIn('feature', $dropped)
-            ->delete();
-
-        foreach ($dropped as $feature) {
-            $this->quotaManager->clearCache($billable, $feature);
+            $this->quotaManager->clearCache($billable, $usage->feature);
         }
     }
 }

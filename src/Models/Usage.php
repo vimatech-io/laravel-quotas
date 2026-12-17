@@ -9,7 +9,9 @@ use Illuminate\Database\Eloquent\Factories\Factory;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\MorphTo;
+use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Support\Carbon;
+use VimaTech\LaravelQuotas\Support\BillableLock;
 
 /**
  * @property int $id
@@ -56,6 +58,59 @@ class Usage extends Model
     public function billable(): MorphTo
     {
         return $this->morphTo('billable');
+    }
+
+    /**
+     * @internal
+     *
+     * @return array{billable_type: string, billable_id: mixed, feature: string}
+     */
+    public static function counterKey(Model $billable, string $feature): array
+    {
+        return [
+            'billable_type' => $billable->getMorphClass(),
+            'billable_id' => $billable->getKey(),
+            'feature' => $feature,
+        ];
+    }
+
+    /**
+     * The state of a counter opened in the current period.
+     *
+     * @internal
+     *
+     * @return array{used: int, limit: int, reset_at: Carbon}
+     */
+    public static function freshCounter(int $limit): array
+    {
+        return ['used' => 0, 'limit' => $limit, 'reset_at' => now()];
+    }
+
+    /**
+     * The billable's counter for a feature, created in the current period if
+     * it is missing. The only way this package creates a counter.
+     *
+     * @internal
+     */
+    public static function open(Model $billable, string $feature, int $limit): self
+    {
+        $key = static::counterKey($billable, $feature);
+
+        return static::query()->where($key)->first()
+            ?? static::query()->getConnection()->transaction(function () use ($billable, $key, $limit): self {
+                // Without it, writers that lost the insert inside their own
+                // transaction each hold a shared lock on the new row and
+                // deadlock when they lock it for update.
+                BillableLock::acquire($billable);
+
+                try {
+                    return static::query()->createOrFirst($key, static::freshCounter($limit));
+                } catch (UniqueConstraintViolationException) {
+                    // Committed after this transaction's snapshot: under
+                    // REPEATABLE READ only a locking read sees it.
+                    return static::query()->where($key)->lockForUpdate()->firstOrFail();
+                }
+            });
     }
 
     public function isUnlimited(): bool

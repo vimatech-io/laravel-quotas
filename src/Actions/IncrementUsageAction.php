@@ -51,10 +51,9 @@ final class IncrementUsageAction
             throw UsageLimitExceededException::forFeature($feature);
         }
 
-        // A feature with no entry in the plan's limits is unlimited.
-        $limit = $plan->getLimit($feature) ?? Usage::UNLIMITED;
+        $limit = $plan->usageLimit($feature);
 
-        $this->ensureUsageRecordExists($billable, $feature, $limit);
+        Usage::open($billable, $feature, $limit);
 
         $rolledOverFrom = null;
 
@@ -63,8 +62,7 @@ final class IncrementUsageAction
                 ->forBillable($billable)
                 ->forFeature($feature)
                 ->lockForUpdate()
-                ->first()
-                ?? Usage::query()->create($this->defaultAttributes($billable, $feature, $limit));
+                ->firstOrFail();
 
             // The plan is the source of truth. A stale row must never grant
             // more (or less) than what the subscribed plan actually allows.
@@ -97,47 +95,5 @@ final class IncrementUsageAction
         if ($usage->hasReachedLimit()) {
             event(new UsageLimitReached($billable, $feature, $usage->used, $usage->limit));
         }
-    }
-
-    /**
-     * Create the usage row if it is missing, tolerating a concurrent creation.
-     *
-     * Relies on the unique index over (billable_type, billable_id, feature).
-     * insertOrIgnore compiles to a statement that skips the conflicting row
-     * instead of raising, so it cannot poison an enclosing transaction either.
-     */
-    private function ensureUsageRecordExists(Model $billable, string $feature, int $limit): void
-    {
-        $exists = Usage::query()
-            ->forBillable($billable)
-            ->forFeature($feature)
-            ->exists();
-
-        if ($exists) {
-            return;
-        }
-
-        $now = now();
-
-        Usage::query()->insertOrIgnore([
-            ...$this->defaultAttributes($billable, $feature, $limit),
-            'created_at' => $now,
-            'updated_at' => $now,
-        ]);
-    }
-
-    /**
-     * @return array<string, mixed>
-     */
-    private function defaultAttributes(Model $billable, string $feature, int $limit): array
-    {
-        return [
-            'billable_type' => $billable->getMorphClass(),
-            'billable_id' => $billable->getKey(),
-            'feature' => $feature,
-            'used' => 0,
-            'limit' => $limit,
-            'reset_at' => now(),
-        ];
     }
 }

@@ -165,8 +165,10 @@ return [
     | Usage counters are read far more often than they change, so they are
     | cached briefly. A write invalidates the entry once its transaction
     | commits, nothing is cached from inside a transaction, and no entry
-    | outlives the period it was counted in. The TTL only bounds how long a
-    | counter changed outside this package can look stale.
+    | outlives the period it was counted in. A read racing a write can still
+    | store the count from before it, so within the TTL canUse(), usageOf()
+    | and the middleware may report a little less usage than there is.
+    | incrementUsage() always reads the locked row and is the authority.
     |
     */
     'cache' => [

@@ -11,16 +11,15 @@ use VimaTech\LaravelQuotas\Enums\SubscriptionStatus;
 use VimaTech\LaravelQuotas\Events\SubscriptionCreated;
 use VimaTech\LaravelQuotas\Exceptions\AlreadySubscribedException;
 use VimaTech\LaravelQuotas\Managers\QuotaManager;
-use VimaTech\LaravelQuotas\Managers\SubscriptionManager;
 use VimaTech\LaravelQuotas\Models\Plan;
 use VimaTech\LaravelQuotas\Models\Subscription;
 use VimaTech\LaravelQuotas\Models\Usage;
+use VimaTech\LaravelQuotas\Support\BillableLock;
 use VimaTech\LaravelQuotas\Support\LocalSubscriptionGuard;
 
 final class CreateSubscriptionAction
 {
     public function __construct(
-        private readonly SubscriptionManager $subscriptions,
         private readonly QuotaManager $quotaManager,
     ) {}
 
@@ -42,10 +41,8 @@ final class CreateSubscriptionAction
             // package can reason about: findActive() would pick one arbitrarily
             // and the other would go on granting features nobody tracks. A
             // double-clicked form is enough to produce it, so refuse rather
-            // than absorb it. The check runs inside the transaction to keep the
-            // window between check and insert as small as it can be without a
-            // database constraint.
-            if ($existing = $this->subscriptions->findActive($billable)) {
+            // than absorb it.
+            if ($existing = BillableLock::currentSubscription($billable)) {
                 throw AlreadySubscribedException::forBillable($billable, $existing);
             }
 
@@ -92,24 +89,13 @@ final class CreateSubscriptionAction
 
     private function initializeUsageRecords(Model $billable, Plan $plan): void
     {
-        $limits = $plan->limits ?? [];
+        foreach (array_keys($plan->limits ?? []) as $feature) {
+            $limit = $plan->usageLimit($feature);
+            $usage = Usage::open($billable, $feature, $limit);
 
-        foreach ($limits as $feature => $limit) {
-            // Query the model directly rather than through the HasQuotas trait:
-            // any Eloquent model can be billable, the trait is only a
-            // convenience API.
-            Usage::query()->updateOrCreate(
-                [
-                    'billable_type' => $billable->getMorphClass(),
-                    'billable_id' => $billable->getKey(),
-                    'feature' => $feature,
-                ],
-                [
-                    'used' => 0,
-                    'limit' => (int) $limit,
-                    'reset_at' => now(),
-                ]
-            );
+            if (! $usage->wasRecentlyCreated) {
+                $usage->update(Usage::freshCounter($limit));
+            }
 
             $this->quotaManager->clearCache($billable, $feature);
         }

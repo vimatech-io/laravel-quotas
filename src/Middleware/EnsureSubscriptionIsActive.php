@@ -6,6 +6,8 @@ namespace VimaTech\LaravelQuotas\Middleware;
 
 use Closure;
 use Illuminate\Auth\AuthenticationException;
+use Illuminate\Contracts\Auth\Authenticatable;
+use Illuminate\Database\Eloquent\Model;
 use Illuminate\Http\Request;
 use Symfony\Component\HttpFoundation\Response;
 use VimaTech\LaravelQuotas\Exceptions\SubscriptionRequiredException;
@@ -23,13 +25,14 @@ final class EnsureSubscriptionIsActive
      */
     public function handle(Request $request, Closure $next): Response
     {
+        /** @var Authenticatable|null $billable any guard may return any user implementation */
         $billable = $request->user();
 
         if ($billable === null) {
             throw new AuthenticationException;
         }
 
-        if (! $this->quotaManager->isSubscribed($billable)) {
+        if (! $billable instanceof Model || ! $this->quotaManager->isSubscribed($billable)) {
             throw SubscriptionRequiredException::make();
         }
 

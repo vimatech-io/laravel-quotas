@@ -17,6 +17,7 @@ use VimaTech\LaravelQuotas\Exceptions\BillableNotCashierReadyException;
 use VimaTech\LaravelQuotas\Exceptions\LocalSubscriptionsDisabledException;
 use VimaTech\LaravelQuotas\Exceptions\PlanNotFoundException;
 use VimaTech\LaravelQuotas\Exceptions\SubscriptionNotCancelledException;
+use VimaTech\LaravelQuotas\Exceptions\SubscriptionNotResumableException;
 use VimaTech\LaravelQuotas\Exceptions\UsageLimitExceededException;
 use VimaTech\LaravelQuotas\Managers\PlanManager;
 use VimaTech\LaravelQuotas\Managers\QuotaManager;
@@ -84,6 +85,9 @@ trait HasQuotas
      * Resume a cancelled local subscription.
      *
      * @throws LocalSubscriptionsDisabledException
+     * @throws SubscriptionNotCancelledException
+     * @throws SubscriptionNotResumableException
+     * @throws AlreadySubscribedException
      */
     public function resumeSubscription(): Subscription
     {

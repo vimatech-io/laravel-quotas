@@ -78,15 +78,12 @@ abstract class CashierResolver implements SubscriptionResolverInterface
     /**
      * The date quota periods are measured from.
      *
-     * The current billing period start is the right answer whenever the
-     * provider reports one: it is the date the customer is actually charged
-     * on. Creation date only coincides with it until something moves the
-     * billing cycle: a plan change with proration resets the period at the
-     * provider while created_at stays where it was, and from then on the quota
-     * would come back on a different day from the invoice, permanently.
-     *
-     * Both columns are already on Cashier's local table, so this stays a read
-     * of data we hold. The contract forbids a network call here.
+     * Neither Cashier Stripe nor Cashier Paddle stores the billing period on
+     * its subscriptions table, so with a stock install this is created_at,
+     * and a billing cycle moved at the provider does not move it. An
+     * application that adds a current_period_start column to that table and
+     * keeps it in sync from webhooks gets that date instead. The contract
+     * forbids a network call here.
      */
     public function anchor(Model $billable): ?CarbonImmutable
     {

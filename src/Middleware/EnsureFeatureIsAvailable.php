@@ -6,6 +6,8 @@ namespace VimaTech\LaravelQuotas\Middleware;
 
 use Closure;
 use Illuminate\Auth\AuthenticationException;
+use Illuminate\Contracts\Auth\Authenticatable;
+use Illuminate\Database\Eloquent\Model;
 use Illuminate\Http\Request;
 use InvalidArgumentException;
 use Symfony\Component\HttpFoundation\Response;
@@ -29,6 +31,7 @@ final class EnsureFeatureIsAvailable
      */
     public function handle(Request $request, Closure $next, string $feature): Response
     {
+        /** @var Authenticatable|null $billable any guard may return any user implementation */
         $billable = $request->user();
 
         // Not a 403: nothing is forbidden yet, we just do not know who this is.
@@ -42,7 +45,7 @@ final class EnsureFeatureIsAvailable
         // "buy a bigger plan" and "wait for the period to turn over" are
         // different answers, and collapsing them into one status would leave
         // the client unable to tell them apart.
-        if (! $this->quotaManager->hasFeature($billable, $feature)) {
+        if (! $billable instanceof Model || ! $this->quotaManager->hasFeature($billable, $feature)) {
             throw FeatureNotAvailableException::notGranted($feature);
         }
 

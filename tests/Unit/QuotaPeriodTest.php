@@ -84,15 +84,6 @@ it('handles daily and yearly intervals', function () {
         ->and($yearly->currentStart($anchor, $now)->toDateTimeString())->toBe('2026-01-20 09:30:00');
 });
 
-it('does not wind backwards for a subscription that has not started', function () {
-    $period = new QuotaPeriod(QuotaPeriod::MONTHLY);
-    $anchor = CarbonImmutable::parse('2026-06-01 00:00:00');
-
-    $start = $period->currentStart($anchor, CarbonImmutable::parse('2026-03-05 00:00:00'));
-
-    expect($start->toDateTimeString())->toBe('2026-06-01 00:00:00');
-});
-
 it('measures weekly periods from the subscription anniversary', function () {
     $period = new QuotaPeriod(QuotaPeriod::WEEKLY);
     // A Tuesday.
@@ -156,11 +147,16 @@ it('ignores the anchor when anchored to the calendar', function () {
         ->and($period->followsSubscription())->toBeFalse();
 });
 
-it('ends a future anchored period one interval after it starts', function () {
+it('places now inside a period that ends at a future anchor', function () {
     $period = new QuotaPeriod(QuotaPeriod::MONTHLY);
     $anchor = CarbonImmutable::parse('2026-03-31 10:00:00');
+    $now = CarbonImmutable::parse('2026-03-01 00:00:00');
 
-    expect($period->currentEnd($anchor, CarbonImmutable::parse('2026-03-01 00:00:00'))->toDateTimeString())->toBe('2026-04-30 10:00:00');
+    expect($period->currentStart($anchor, $now)->toDateTimeString())->toBe('2026-02-28 10:00:00')
+        ->and($period->currentEnd($anchor, $now)->toDateTimeString())->toBe('2026-03-31 10:00:00')
+        ->and($period->currentStart($anchor, CarbonImmutable::parse('2026-01-15 00:00:00'))->toDateTimeString())->toBe('2025-12-31 10:00:00')
+        ->and($period->hasRolledOver($now->subHour(), $anchor, $now))->toBeFalse()
+        ->and($period->hasRolledOver($now, $anchor, CarbonImmutable::parse('2026-03-31 10:00:00')))->toBeTrue();
 });
 
 it('starts a calendar week on Monday whatever the locale', function () {
@@ -170,4 +166,18 @@ it('starts a calendar week on Monday whatever the locale', function () {
     foreach (['en', 'en_US', 'ar'] as $locale) {
         expect($period->currentStart(null, $sunday->locale($locale))->toDateTimeString())->toBe('2026-09-21 00:00:00');
     }
+});
+
+it('places now under a far-future anchor without walking every interval', function () {
+    $period = new QuotaPeriod(QuotaPeriod::DAILY);
+    $anchor = CarbonImmutable::parse('5026-01-01 10:00:00');
+    $now = CarbonImmutable::parse('2026-12-16 12:00:00');
+
+    $started = microtime(true);
+    $start = $period->currentStart($anchor, $now);
+    $elapsed = microtime(true) - $started;
+
+    expect($start->toDateTimeString())->toBe('2026-12-16 10:00:00')
+        ->and($period->currentEnd($anchor, $now)->toDateTimeString())->toBe('2026-12-17 10:00:00')
+        ->and($elapsed)->toBeLessThan(1.0);
 });

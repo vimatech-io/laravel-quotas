@@ -2,6 +2,7 @@
 
 declare(strict_types=1);
 
+use Illuminate\Database\Events\QueryExecuted;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Event;
@@ -98,8 +99,18 @@ it('announces a reached limit only once the enclosing transaction commits', func
 it('survives a counter row created concurrently between the check and the insert', function () {
     $raced = false;
 
-    DB::connection()->beforeExecuting(function (string $query) use (&$raced): void {
-        if ($raced || ! str_starts_with(strtolower($query), 'insert or ignore')) {
+    // Committed by another connection after the existence check and before
+    // the insert: a row added inside the insert's savepoint would be rolled
+    // back with it, which no concurrent request can do.
+    $collided = false;
+    DB::listen(function (QueryExecuted $query) use (&$raced, &$collided): void {
+        if ($raced) {
+            $collided = $collided || (bool) preg_match('/^insert\b.*\binto\s+[`"]?quota_usages\b/i', $query->sql);
+
+            return;
+        }
+
+        if (! preg_match('/^select\b.*\bfrom\s+[`"]?quota_usages\b/i', $query->sql)) {
             return;
         }
 
@@ -120,6 +131,7 @@ it('survives a counter row created concurrently between the check and the insert
     recordExecution($this->user, fn () => DB::table('users')->update(['name' => 'Ada Lovelace']));
 
     expect($raced)->toBeTrue()
+        ->and($collided)->toBeTrue()
         ->and($this->user->usageOf('executions'))->toBe(2)
         ->and(DB::table('users')->value('name'))->toBe('Ada Lovelace')
         ->and(fn () => recordExecution($this->user, fn () => null))->toThrow(UsageLimitExceededException::class);
