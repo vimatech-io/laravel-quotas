@@ -12,24 +12,32 @@
 [![Total Downloads](https://img.shields.io/packagist/dt/vimatech/laravel-quotas.svg)](https://packagist.org/packages/vimatech/laravel-quotas)
 [![License](https://img.shields.io/packagist/l/vimatech/laravel-quotas.svg)](https://packagist.org/packages/vimatech/laravel-quotas)
 
+Laravel Quotas decides what an account can do and how much of it can be used, from the plan the account holds. It reads subscriptions from Cashier or from its own table, and enforces features and usage limits locally.
+
+## Why Laravel Quotas?
+
 **This package does not charge anyone.** Laravel Cashier already does that: checkout, payment methods, proration, dunning, invoices, the billing portal. What Cashier does not answer is the question your app asks on every request: *can this account do this, and has it used up its allowance?*
 
 That is the whole job here. You keep Cashier for the money. This package reads the subscription Cashier holds, maps it to a plan, and enforces the plan's features and quotas locally.
 
 It is not Pennant either. Pennant decides whether a flag is on for a user, and it is the right tool for that. It does not count: no usage counter, no allowance, no billing period, no atomic ceiling. Pennant opens or closes the door. This package counts how many times you went through, and closes the door when the plan says you are done.
 
-## What you get
+## Features
 
-- **Feature gates**: `$user->hasFeature('api')`, plus route middleware.
-- **Usage quotas**: counters enforced atomically under a row lock, so concurrent requests cannot both pass the check and overshoot the limit.
-- **Automatic periods**: allowances roll over on the subscription's anniversary, lazily on read and through a scheduled sweep.
-- **A plan catalogue**: features, limits and prices, mapped to your provider's price ids.
-- **Any billable model**: usage is polymorphic, so `Team` and `Organization` work as well as `User`.
-- **Cashier Stripe, Cashier Paddle, or neither**: one small interface decides where subscriptions come from.
+| Feature | Supported |
+|---|---|
+| Feature gates: `$user->hasFeature('api')`, plus route middleware | Yes |
+| Usage quotas, enforced atomically under a row lock, so two concurrent requests cannot both pass the check and overshoot the limit | Yes |
+| Automatic periods: allowances roll over on the subscription's anniversary, lazily on read and through a scheduled sweep | Yes |
+| Plan catalogue: features, limits and prices, mapped to your provider's price ids | Yes |
+| Any billable model: usage is polymorphic, so `Team` and `Organization` work as well as `User` | Yes |
+| Cashier Stripe, Cashier Paddle, or neither: one small interface decides where subscriptions come from | Yes |
+| Charging customers, checkout, invoices | No (use Cashier) |
+| Calling Stripe or Paddle | No |
 
 ## Requirements
 
-- PHP 8.3 to 8.5
+- PHP 8.3, 8.4 or 8.5
 - Laravel 12 or 13
 
 ## Installation
@@ -44,9 +52,11 @@ php artisan vendor:publish --tag=quotas-migrations
 php artisan migrate
 ```
 
-## Upgrading from 1.x
+## Upgrading
 
-2.0 changes how cancelling, resuming and swapping plans behave, and one cancelled row can now be refused where 1.x accepted it. Follow the [upgrade steps in the changelog](https://github.com/vimatech-io/laravel-quotas/blob/main/CHANGELOG.md#200---2026-12-17). They include three SQL queries to clean up rows cancelled under 1.x.
+Coming from 1.x? Version 2.0 changes how cancelling, resuming and swapping plans work. Follow the [upgrade steps in the changelog](https://github.com/vimatech-io/laravel-quotas/blob/main/CHANGELOG.md#200---2026-12-17). They include three SQL queries to clean up rows cancelled under 1.x.
+
+What you will notice: `resumeSubscription()` now throws `SubscriptionNotResumableException` for a subscription that was cancelled immediately, was past due, or was a lifetime grant. In 1.x the call succeeded and gave the access back.
 
 ## Quick start
 
@@ -76,41 +86,9 @@ class User extends Authenticatable
 | `cashier-paddle` | `laravel/cashier-paddle` | Paddle charges your customers |
 | `local` | this package's own table | seats granted by hand, self-hosted licences, internal tenants, free tiers |
 
-You may also point `resolver` at your own class implementing
-`SubscriptionResolverInterface`.
-
-#### A plan for billables with no subscription
-
-```php
-// config/quotas.php
-'subscriptions' => [
-    'default_plan' => env('QUOTAS_DEFAULT_PLAN', 'free'),
-],
-```
-
-`default_plan` is the slug of the plan a billable holds while it has no subscription. Use it for a free tier. It applies under every resolver, custom ones included.
-
-- `isSubscribed()` stays `false` for such a billable: it holds the default plan, it is not subscribed to it.
-- A billable whose subscription maps to no plan (a `gateway_prices` entry that does not exist) does not fall back to the default plan. A pricing mistake never hides behind free access.
-- A slug that matches no plan throws `PlanNotFoundException`.
-- Leave it unset and a billable with no subscription has no plan.
-
-#### How the Cashier resolvers work, and what they never do
-
-This package **never talks to Stripe or Paddle** and needs none of their API keys. Each layer answers its own question:
-
-1. **The provider** knows whether the card went through, and says so by webhook.
-2. **Cashier** receives those webhooks and keeps its local `subscriptions` table in sync. Its `valid()` method decides whether a subscription currently grants access.
-3. **This package** reads that local table on each request (no network call, ever) and translates the subscribed price ids into one of your plans.
-
-Two things to know before you wire it up:
-
-- The provider keys live in **Cashier's** configuration, not here. If Cashier works, this package works on top of it with the `resolver` line above and `gatewayPrices` on your plans.
-- Entitlements are only as fresh as Cashier's webhooks. If they are not configured, Cashier's table stops moving and this package enforces stale data. The weak link is the webhook, not the quota. Follow Cashier's installation guide, including `cashier:webhook`.
+You can also point `resolver` at your own class (see [Writing your own resolver](#writing-your-own-resolver)).
 
 ### 3. Define plans
-
-A plan is a catalogue entry: what it grants, how much of it, and which provider prices it is sold under.
 
 ```php
 use VimaTech\LaravelQuotas\DTOs\PlanData;
@@ -126,10 +104,6 @@ app(PlanManager::class)->create(new PlanData(
     trialDays: 14,
 ));
 ```
-
-`gatewayPrices` links Cashier to this package: the monthly and yearly prices of a plan grant the same features.
-
-A limit of `-1` means unlimited. A feature absent from `limits`, or with a `null` limit, is unlimited too. Only features listed in `features` are granted: a key in `limits` alone grants nothing.
 
 ### 4. Sell the plan through Cashier
 
@@ -174,8 +148,6 @@ public function store(Request $request)
 }
 ```
 
-`incrementUsage()` takes no idempotency key: every call consumes. A queued job that increments and is then retried (a timeout, an exception after the increment) consumes twice. Increment once the work has succeeded, or record in your own table which operation already consumed and skip the call on a retry.
-
 ### 6. Protect routes
 
 ```php
@@ -189,9 +161,52 @@ Route::middleware(EnsureSubscriptionIsActive::class)->group(function () {
 });
 ```
 
-Both middlewares share one memoised plan lookup per request, so stacking them costs a single subscription resolution.
+## Plans: features and limits
 
-They tell four refusals apart, because each one is a different screen and three of them are a sale:
+`gatewayPrices` links Cashier to this package: the monthly and yearly prices of a plan grant the same features.
+
+- Only features listed in `features` are granted. A key in `limits` alone grants nothing.
+- A limit of `-1` means unlimited.
+- A feature absent from `limits`, or with a `null` limit, is unlimited too.
+
+## A plan for billables with no subscription
+
+```php
+// config/quotas.php
+'subscriptions' => [
+    'default_plan' => env('QUOTAS_DEFAULT_PLAN', 'free'),
+],
+```
+
+`default_plan` is the slug of the plan a billable holds while it has no subscription. Use it for a free tier. It applies under every resolver, custom ones included.
+
+- `isSubscribed()` stays `false` for such a billable: it holds the default plan, it is not subscribed to it.
+- A billable whose subscription maps to no plan (a `gateway_prices` entry that does not exist) does not fall back to the default plan. A pricing mistake never hides behind free access.
+- A slug that matches no plan throws `PlanNotFoundException`.
+- Leave it unset and a billable with no subscription has no plan.
+
+## How the Cashier resolvers work
+
+This package **never talks to Stripe or Paddle** and needs none of their API keys. Each layer answers its own question:
+
+1. **The provider** knows whether the card went through, and says so by webhook.
+2. **Cashier** receives those webhooks and keeps its local `subscriptions` table in sync. Its `valid()` method decides whether a subscription currently grants access.
+3. **This package** reads that local table on each request (no network call, ever) and translates the subscribed price ids into one of your plans.
+
+Two things to know before you wire it up:
+
+- The provider keys live in **Cashier's** configuration, not here. If Cashier works, this package works on top of it with the `resolver` line and the `gatewayPrices` on your plans.
+- Entitlements are only as fresh as Cashier's webhooks. If they are not configured, Cashier's table stops moving and this package enforces stale data. Follow Cashier's installation guide, including `cashier:webhook`.
+
+## Retried jobs
+
+`incrementUsage()` takes no idempotency key: every call consumes. A queued job that increments and is then retried (a timeout, an exception after the increment) consumes twice.
+
+Increment once the work has succeeded. Or record in your own table which operation already consumed, and skip the call on a retry.
+
+## Route refusals
+
+The middlewares share one memoised plan lookup per request, so stacking them costs a single subscription resolution. They tell four refusals apart, because each one is a different screen and three of them are a sale:
 
 | Situation | API | Browser |
 |---|---|---|
@@ -200,9 +215,9 @@ They tell four refusals apart, because each one is a different screen and three 
 | Plan does not grant the feature | `403` `feature_not_in_plan` | redirect to `upgrade_route` |
 | Allowance spent | `402` `limit_reached` | redirect to `upgrade_route` |
 
-An authenticated user that is not an Eloquent model (a `GenericUser` from a custom guard, for instance) holds no subscription and no plan. It gets the `no_subscription` and `feature_not_in_plan` refusals.
-
 Set `quotas.middleware.upgrade_route` to your pricing route and a refused browser lands there with a `quotas-error` flash message. Leave it null and you get the status code alone.
+
+An authenticated user that is not an Eloquent model (a `GenericUser` from a custom guard, for instance) holds no subscription and no plan. It gets the `no_subscription` and `feature_not_in_plan` refusals.
 
 ## How quotas reset
 
@@ -219,8 +234,6 @@ php artisan quotas:reset
 
 The command is registered on the scheduler daily. Turn that off with `quotas.quotas.schedule_reset` if you would rather run it yourself.
 
-A counter that cannot be reset does not stop the sweep. One example: under a Cashier resolver, a billable model without Cashier's `Billable` trait. Every other counter is still reset. The command then lists the first 20 failures, counts the rest, reports a `UsageResetFailedException` to your exception handler and exits with a failure code.
-
 ```php
 'quotas' => [
     'reset_interval' => 'monthly',   // daily, weekly, monthly, yearly, manual
@@ -234,12 +247,22 @@ A counter that cannot be reset does not stop the sweep. One example: under a Cas
 
 `manual` never rolls over on its own: you call `$user->resetUsage('feature')`.
 
-Where the anniversary comes from depends on the resolver:
+### When a counter cannot be reset
+
+A counter that cannot be reset does not stop the sweep. One example: under a Cashier resolver, a billable model without Cashier's `Billable` trait. Every other counter is still reset. The command then lists the first 20 failures and counts the rest. It reports a `UsageResetFailedException` to your exception handler and exits with a failure code.
+
+### Where the anniversary comes from
 
 - **`local`**: the subscription's `current_period_start`, falling back to its `created_at`.
-- **`cashier-stripe` and `cashier-paddle`**: the Cashier subscription's `created_at`. Cashier's `subscriptions` table has no billing period column and this package never calls the provider. So when the billing cycle moves at Stripe or Paddle (a plan change that resets the cycle, a new billing anchor), quotas keep renewing on the creation anniversary, not on the invoice date. If your app adds a `current_period_start` column to Cashier's `subscriptions` table and keeps it in sync from the provider's webhooks, the resolver uses it instead. A feature anchored to the calendar (below) does not depend on the anniversary at all.
+- **`cashier-stripe` and `cashier-paddle`**: the Cashier subscription's `created_at`.
 
-A feature can also renew on the calendar instead of the subscription's anniversary, whoever holds the subscription:
+Cashier's `subscriptions` table has no billing period column, and this package never calls the provider. So when the billing cycle moves at Stripe or Paddle (a plan change that resets the cycle, a new billing anchor), quotas keep renewing on the creation anniversary, not on the invoice date.
+
+If your app adds a `current_period_start` column to Cashier's `subscriptions` table and keeps it in sync from the provider's webhooks, the resolver uses it instead. A feature anchored to the calendar (below) does not depend on the anniversary at all.
+
+### Renewing on the calendar
+
+A feature can renew on the calendar instead of the subscription's anniversary, whoever holds the subscription:
 
 ```php
 'quotas' => [
@@ -263,7 +286,7 @@ app(QuotaManager::class)->periodEndsAt($user, 'executions'); // CarbonImmutable|
 
 ## Standing limits: counting things that exist, not things consumed
 
-Not every number in a pricing grid is consumed. "2 000 AI tokens a month" is: it spends down and comes back. "3 projects" is not: deleting a project must free a slot at once, and no period should refill it.
+Not every number in a pricing grid is consumed. "2,000 AI tokens a month" is: it spends down and comes back. "3 projects" is not: deleting a project must free a slot at once, and no period should refill it.
 
 Usage counters only go up and reset by period, so they are the wrong tool for standing limits. Let the plan carry the ceiling and your own tables carry the count:
 
@@ -303,7 +326,13 @@ $user->currentSubscription();             // Subscription|null
 
 ### Cancelling
 
-The billing interval is what "cancel at period end" measures against: a yearly subscriber who cancels on day one keeps the year they paid for. Three kinds of subscription have no paid period to keep. A trial cancelled at period end stops when the trial ends. A past-due or lifetime subscription stops at once.
+The billing interval is what "cancel at period end" measures against. A yearly subscriber who cancels on day one keeps the year they paid for.
+
+Three kinds of subscription have no paid period to keep:
+
+- A trial cancelled at period end stops when the trial ends.
+- A past-due subscription stops at once.
+- A lifetime subscription stops at once.
 
 **Cancelling a lifetime subscription is irreversible**, even with the default `cancelSubscription()`. It has no period end to wait for, so it ends at once, and an ended subscription cannot be resumed. Only cancel a lifetime grant you mean to revoke.
 
@@ -328,15 +357,26 @@ Three refusals are deliberate:
 
 - `subscribe()` throws `AlreadySubscribedException` when an active subscription already exists. Two of them for one billable is not a state this package can reason about, and a double-clicked form is enough to produce it.
 - `subscribe()` and `swapPlan()` throw `PlanNotFoundException` for a deactivated plan: a plan you took off the catalogue must not stay purchasable by slug. Plans already subscribed to keep resolving after they are retired, so nobody loses what they bought.
-- Under a Cashier resolver, `subscribe()` throws `LocalSubscriptionsDisabledException`. Creating and cancelling subscriptions is Cashier's job there, and a local "subscription" nobody pays for is the bug this design exists to prevent. `cancelSubscription()` and `swapPlan()` look up the local subscription first. That table is empty under Cashier, so they throw `NoActiveSubscriptionException`. `resumeSubscription()` throws `SubscriptionNotCancelledException` for the same reason.
+- Under a Cashier resolver, creating and cancelling subscriptions is Cashier's job. A local "subscription" nobody pays for is the bug this design exists to prevent. The local table is empty there, so these calls throw:
+
+| Call | Exception under a Cashier resolver |
+|---|---|
+| `subscribe()` | `LocalSubscriptionsDisabledException` |
+| `cancelSubscription()` | `NoActiveSubscriptionException` |
+| `swapPlan()` | `NoActiveSubscriptionException` |
+| `resumeSubscription()` | `SubscriptionNotCancelledException` |
 
 ### Concurrency
 
 Concurrent calls for one billable are serialised by locking the billable's row. This needs the billable model and the subscriptions table on the same database connection. On separate connections the check still runs, but two simultaneous requests can both pass it.
 
-The lock is a `SELECT ... FOR UPDATE` on the billable's row (your `users` row, say), held until the transaction commits. When you call `subscribe()` inside your own transaction, that is the end of yours. `swapPlan()`, `resumeSubscription()` and the first `incrementUsage()` of a feature that has no counter yet take the same lock. Any other transaction that holds or updates that row makes them wait, and they make it wait. Keep transactions that write the billable short.
+The lock is a `SELECT ... FOR UPDATE` on the billable's row (your `users` row, say), held until the transaction commits. When you call `subscribe()` inside your own transaction, that is the end of yours. `swapPlan()`, `resumeSubscription()` and the first `incrementUsage()` of a feature that has no counter yet take the same lock.
 
-On MariaDB 11.8 and later, `innodb_snapshot_isolation` is on by default. If your transaction read before calling `subscribe()` or the first `incrementUsage()` of a feature, the call can fail with a `DeadlockException` instead of the package's own exception. Retry your transaction. Calls outside a transaction of yours are not affected. The race tests run on MySQL and PostgreSQL in CI, not on MariaDB.
+Any other transaction that holds or updates that row makes them wait, and they make it wait. Keep transactions that write the billable short.
+
+#### On MariaDB 11.8 and later
+
+`innodb_snapshot_isolation` is on by default. If your transaction read before calling `subscribe()` or the first `incrementUsage()` of a feature, the call can fail with a `DeadlockException` instead of the package's own exception. Retry your transaction. Calls outside a transaction of yours are not affected. The race tests run on MySQL and PostgreSQL in CI, not on MariaDB.
 
 ## Events
 
@@ -417,10 +457,14 @@ final class LicenceServerResolver implements SubscriptionResolverInterface
 
 `anchor()` returns the date quota periods are measured from. Derive it from data you already hold: it runs on ordinary requests and must never make a network call.
 
-If your resolver also reads this package's own subscriptions table (a Paddle resolver with a lifetime-deal fallback, a Stripe resolver with manually granted internal tenants), declare the `LocalSubscriptionSource` marker too. It lets `subscribe()`, `swapPlan()` and `cancelSubscription()` write the local table while your resolver is active. Without it they throw, so a resolver that only reads a payment provider cannot hand out local subscriptions nobody pays for.
+### Reading the local table too
+
+Say your resolver also reads this package's own subscriptions table. For example, a Paddle resolver with a lifetime-deal fallback, or a Stripe resolver with manually granted internal tenants. Then declare the `LocalSubscriptionSource` marker as well.
+
+It lets `subscribe()`, `swapPlan()` and `cancelSubscription()` write the local table while your resolver is active. Without it they throw, so a resolver that only reads a payment provider cannot hand out local subscriptions nobody pays for.
 
 ```php
-final class PaddleWithSumoResolver implements LocalSubscriptionSource, SubscriptionResolverInterface
+final class PaddleWithLocalFallbackResolver implements LocalSubscriptionSource, SubscriptionResolverInterface
 {
     // try Paddle first, fall back to the local table
 }
@@ -444,7 +488,7 @@ The full list is in `config/quotas.php`. The keys that matter most:
 
 'middleware' => [
     // Name your pricing route and a refused browser request lands there
-    // instead of on an error page. API requests always get the status code.
+    // instead of an error page. API requests always get the status code.
     'upgrade_route' => env('QUOTAS_UPGRADE_ROUTE'),
 ],
 
@@ -454,13 +498,27 @@ The full list is in `config/quotas.php`. The keys that matter most:
 ],
 ```
 
+### Cache
+
 A write invalidates the cached counter once its transaction commits, and nothing is cached from inside a transaction. A rollback can never leave a stale count behind.
 
-One race remains. A read that loaded the counter just before a concurrent write committed can store that older count after the invalidation. Within the TTL, `canUse()`, `usageOf()`, `remainingUsage()` and `EnsureFeatureIsAvailable` are advisory: they may let a request through that `incrementUsage()` then refuses. `incrementUsage()` reads the locked row, never the cache, so rely on it. Lower `ttl`, or disable the cache, if your gates must never lag.
+#### If your gates must never lag
+
+Lower `ttl`, or disable the cache. Otherwise, rely on `incrementUsage()` to enforce the limit, as the next part explains.
+
+#### The remaining race
+
+A read that loaded the counter just before a concurrent write committed can store that older count after the invalidation. Within the TTL, `canUse()`, `usageOf()`, `remainingUsage()` and `EnsureFeatureIsAvailable` are advisory. They may let a request through that `incrementUsage()` then refuses. `incrementUsage()` reads the locked row, never the cache, so rely on it.
+
+#### Inside a transaction
 
 An application that wraps every request in a transaction, or a test suite using `RefreshDatabase`, reads every counter from the database. The cache only serves reads made outside a transaction.
 
-A cached counter is keyed by `quotas.cache.prefix`, the billable's morph class, its key and the feature. It is not keyed by database connection. With one database per tenant and one shared cache store, two tenants whose billables have the same class and id share a counter. Give each tenant its own key space when tenancy starts: a per-tenant `quotas.cache.prefix` or `quotas.cache.store`, or a cache store your tenancy package already prefixes per tenant. Otherwise set `quotas.cache.enabled` to `false`.
+#### One database per tenant
+
+A cached counter is keyed by `quotas.cache.prefix`, the billable's morph class, its key and the feature. It is not keyed by database connection. With one database per tenant and one shared cache store, two tenants whose billables have the same class and id share a counter.
+
+Give each tenant its own key space when tenancy starts. Use a per-tenant `quotas.cache.prefix` or `quotas.cache.store`, or a cache store your tenancy package already prefixes per tenant. Otherwise set `quotas.cache.enabled` to `false`.
 
 ## Testing
 
@@ -472,17 +530,21 @@ composer format      # Pint
 
 The Cashier resolvers are tested against fixtures that reproduce Cashier's surface, so the suite runs without Cashier installed.
 
+## Changelog
+
+See the [changelog](https://github.com/vimatech-io/laravel-quotas/blob/main/CHANGELOG.md).
+
 ## Contributing
 
-Contributions are welcome. Before you open a pull request, make sure tests pass (`composer test`), PHPStan passes (`composer analyse`) and the code is formatted (`composer format`). Details are in [CONTRIBUTING](https://github.com/vimatech-io/laravel-quotas/blob/main/CONTRIBUTING.md).
+Contributions are welcome. Run `composer test`, `composer analyse` and `composer format` before you open a pull request. See [CONTRIBUTING](https://github.com/vimatech-io/laravel-quotas/blob/main/CONTRIBUTING.md).
 
-## Security Vulnerabilities
+## Security
 
-To report a vulnerability, read the [Security Policy](https://github.com/vimatech-io/laravel-quotas/blob/main/SECURITY.md). Please do not open a public issue.
+Do not open a public issue for a vulnerability. Follow the [security policy](https://github.com/vimatech-io/laravel-quotas/blob/main/SECURITY.md).
 
 ## License
 
-The MIT License (MIT). See the [License File](https://github.com/vimatech-io/laravel-quotas/blob/main/LICENSE.md).
+MIT. See the [license file](https://github.com/vimatech-io/laravel-quotas/blob/main/LICENSE.md).
 
 ## Credits
 
